@@ -146,6 +146,21 @@
             font-weight: 600;
         }
         .hint { font-size: 12px; color: var(--muted); margin-top: -6px; margin-bottom: 10px; }
+        .checkbox-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+        .checkbox-group label {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-weight: 500;
+            margin: 0;
+            cursor: pointer;
+        }
+        .checkbox-group input { width: auto; margin: 0; }
     </style>
 </head>
 <body>
@@ -198,6 +213,39 @@
             <label>Дата и время (ТО на базе: ПН–ПТ 08:00–17:00; Заправка в рейсе: 24/7)</label>
             <input type="datetime-local" id="maintTime" value="2026-11-17T16:00">
             <button onclick="performMaintenance()">Внести в список работ</button>
+        </div>
+    </div>
+
+    <!-- Добавление нового водителя и автомобиля -->
+    <div class="grid-2">
+        <div class="card">
+            <h2>Добавить нового водителя</h2>
+            <label>ФИО водителя</label>
+            <input type="text" id="newDriverName" placeholder="Например: Сергей Волков">
+            <label>Открытые категории прав</label>
+            <div class="checkbox-group">
+                <label><input type="checkbox" name="driverCat" value="MOTORCYCLE"> MOTORCYCLE</label>
+                <label><input type="checkbox" name="driverCat" value="CAR" checked> CAR</label>
+                <label><input type="checkbox" name="driverCat" value="TRUCK"> TRUCK</label>
+                <label><input type="checkbox" name="driverCat" value="BUS"> BUS</label>
+            </div>
+            <button onclick="addDriver()">Добавить водителя</button>
+        </div>
+
+        <div class="card">
+            <h2>Добавить новый автомобиль</h2>
+            <label>Госномер (уникальный)</label>
+            <input type="text" id="newVehiclePlate" placeholder="Например: C333CC">
+            <label>Марка и модель</label>
+            <input type="text" id="newVehicleModel" placeholder="Например: Mercedes Sprinter">
+            <label>Категория ТС</label>
+            <select id="newVehicleCategory">
+                <option value="MOTORCYCLE">MOTORCYCLE</option>
+                <option value="CAR" selected>CAR</option>
+                <option value="TRUCK">TRUCK</option>
+                <option value="BUS">BUS</option>
+            </select>
+            <button onclick="addVehicle()">Добавить автомобиль</button>
         </div>
     </div>
 
@@ -444,7 +492,46 @@
         });
         const data = await res.json();
         if (!res.ok) return showAlert('Ошибка бизнес-правила: ' + data.error, true);
-        showAlert('Техническое обслуживание пройдено! Автомобиль снова доступен (AVAILABLE).');
+        if (data.description && data.description.startsWith('[В рейсе]')) {
+            showAlert('Путевая работа / дозаправка успешно внесена в журнал! Рейс продолжается (статус IN_USE).');
+        } else {
+            showAlert('Техническое обслуживание пройдено! Автомобиль снова доступен (AVAILABLE).');
+        }
+        loadDashboard();
+    }
+
+    async function addDriver() {
+        const fullName = document.getElementById('newDriverName').value.trim();
+        const categories = Array.from(document.querySelectorAll('input[name="driverCat"]:checked')).map(el => el.value);
+        if (!fullName) return showAlert('Введите ФИО водителя', true);
+        if (categories.length === 0) return showAlert('Выберите хотя бы одну категорию прав', true);
+        const res = await fetch('/api/drivers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fullName, categories })
+        });
+        const data = await res.json();
+        if (!res.ok) return showAlert('Ошибка: ' + (data.error || 'не удалось добавить водителя'), true);
+        document.getElementById('newDriverName').value = '';
+        showAlert('Водитель "' + data.fullName + '" добавлен!');
+        loadDashboard();
+    }
+
+    async function addVehicle() {
+        const licensePlate = document.getElementById('newVehiclePlate').value.trim();
+        const model = document.getElementById('newVehicleModel').value.trim();
+        const category = document.getElementById('newVehicleCategory').value;
+        if (!licensePlate || !model) return showAlert('Заполните госномер и модель автомобиля', true);
+        const res = await fetch('/api/vehicles', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ licensePlate, model, category })
+        });
+        const data = await res.json();
+        if (!res.ok) return showAlert('Ошибка: ' + (data.error || 'проверьте уникальность госномера'), true);
+        document.getElementById('newVehiclePlate').value = '';
+        document.getElementById('newVehicleModel').value = '';
+        showAlert('Автомобиль "' + data.model + ' (' + data.licensePlate + ')" добавлен!');
         loadDashboard();
     }
 

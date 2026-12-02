@@ -1,98 +1,56 @@
 # Проект «Автопарк» (Вариант 4)
 
-Готовый проект на **Java 17 + Spring Boot 3 + Spring Data JPA (Hibernate) + H2 Database**.
+Информационная система учёта и управления автопарком на **Java 17 + Spring Boot 3 + Spring Data JPA (Hibernate) + H2 Database + REST API + Web UI + Docker**.
 
-## Бизнес-требования
+## Документация и диаграммы
+* **[document.md](./document.md)** — подробный документ с бизнес-требованиями (BRD), функциональными (ТР-01..ТР-12) и нефункциональными требованиями (НТР-01..НТР-04).
+* **[UML_DIAGRAMS.md](./UML_DIAGRAMS.md)** — все диаграммы проекта (Class Diagram, ER-диаграмма БД, State Diagram, Sequence Diagram, Flowchart).
+* **[diagrams.html](./diagrams.html)** — визуальная веб-страница со всеми диаграммами.
+
+## Бизнес-требования (кратко)
 1. **Категории транспорта и допуск водителей:** В автопарке 4 вида ТС (`MOTORCYCLE`, `CAR`, `TRUCK`, `BUS`). Водитель допускается к рейсу только при наличии открытой категории прав на выбранное авто.
 2. **Контроль занятости:** Один водитель не может находиться в двух рейсах одновременно; один автомобиль не может быть выдан двум водителям.
-3. **Круглосуточные рейсы и дозаправка в пути (24/7):** Выезд и возврат из рейса возможны круглосуточно. Во время активного рейса (`IN_USE`) диспетчер/администратор может в любой момент внести в список работ путевую дозаправку или обслуживание на трассе без прерывания рейса.
+3. **Круглосуточные рейсы и дозаправка в пути (24/7):** Выезд и возврат из рейса возможны круглосуточно. Во время активного рейса (`IN_USE`) администратор может в любой момент внести в список работ путевую дозаправку или обслуживание на трассе без прерывания рейса.
 4. **Обязательное послерейсовое ТО на базе:** После завершения рейса (`finishTrip`) автомобиль переводится в статус `NEEDS_MAINTENANCE` и не может выехать в следующий рейс до прохождения ТО на базе (работает в будние дни ПН–ПТ с 08:00 до 17:00).
 5. **Аналитическая отчётность:** Формирование отчётов по суммарному рабочему времени каждого водителя (в часах) и по количеству поездок каждого автомобиля.
 
 ## Архитектура проекта
-- `model` — Сущности БД (JPA Entities: `Driver`, `Vehicle`, `Trip`, `MaintenanceRecord`) и перечисления (`VehicleCategory`, `VehicleStatus`).
-- `repository` — Слой доступа к данным (Spring Data JPA репозитории).
-- `service` — Бизнес-логика (`FleetService`): проверка категорий, контроль одного авто на водителя, учет обязательного обслуживания после рейса в будни с 8:00 до 17:00, формирование отчетов.
-- `FleetApplication` — Точка входа с демонстрационным сценарием (`CommandLineRunner`), который автоматически сохраняет данные в БД, проводит рейсы, ТО и выводит отчеты в консоль.
-- `FleetServiceTest` — Набор модульных/интеграционных тестов JUnit 5.
+* `model` — JPA-сущности БД (`Driver`, `Vehicle`, `Trip`, `MaintenanceRecord`) и перечисления (`VehicleCategory`, `VehicleStatus`).
+* `repository` — слой доступа к данным (Spring Data JPA репозитории).
+* `service` — бизнес-логика (`FleetService`): проверка прав, занятости, путевых дозаправок, регламента ТО и генерация отчётов.
+* `controller` — REST API (`FleetController`) для взаимодействия с веб-интерфейсом.
+* `resources/static` — веб-панель диспетчера (`index.html`) и диаграммы (`diagrams.html`).
+* `FleetApplication` — точка входа с демонстрационным сценарием (`CommandLineRunner`).
+* `FleetServiceTest` — интеграционные тесты JUnit 5.
 
-## UML-диаграмма классов (Mermaid)
+## REST API эндпоинты
+| Метод | URL | Описание |
+|---|---|---|
+| `GET` | `/api/dashboard` | Все данные автопарка, журналы и аналитические отчёты |
+| `POST` | `/api/drivers` | Добавление нового водителя с категориями прав |
+| `POST` | `/api/vehicles` | Добавление нового автомобиля в автопарк |
+| `POST` | `/api/trips/start` | Выпуск автомобиля в рейс (24/7) |
+| `POST` | `/api/trips/{tripId}/finish` | Завершение рейса (авто переходит в `NEEDS_MAINTENANCE`) |
+| `POST` | `/api/maintenance` | Путевая дозаправка в рейсе (`IN_USE`, 24/7) или послерейсовое ТО на базе (ПН–ПТ 08:00–17:00) |
 
-```mermaid
-classDiagram
-    direction TB
+## Как запустить
 
-    class VehicleCategory {
-        <<enumeration>>
-        MOTORCYCLE
-        CAR
-        TRUCK
-        BUS
-    }
-
-    class VehicleStatus {
-        <<enumeration>>
-        AVAILABLE
-        IN_USE
-        NEEDS_MAINTENANCE
-    }
-
-    class Driver {
-        -Long id
-        -String fullName
-        -Set~VehicleCategory~ categories
-        -boolean busy
-    }
-
-    class Vehicle {
-        -Long id
-        -String licensePlate
-        -String model
-        -VehicleCategory category
-        -VehicleStatus status
-    }
-
-    class Trip {
-        -Long id
-        -Driver driver
-        -Vehicle vehicle
-        -LocalDateTime startTime
-        -LocalDateTime endTime
-        +getDurationHours() long
-    }
-
-    class MaintenanceRecord {
-        -Long id
-        -Vehicle vehicle
-        -LocalDateTime timestamp
-        -String description
-    }
-
-    class FleetService {
-        +startTrip(Long driverId, Long vehicleId, LocalDateTime start) Trip
-        +finishTrip(Long tripId, LocalDateTime end) Trip
-        +performMaintenance(Long vehicleId, String desc, LocalDateTime time) MaintenanceRecord
-        +getDriverWorkHoursReport() Map~String, Long~
-        +getVehicleUsageReport() Map~String, Long~
-    }
-
-    Driver "1" --> "*" VehicleCategory : has
-    Vehicle "*" --> "1" VehicleCategory : requires
-    Vehicle "*" --> "1" VehicleStatus : has
-    Trip "*" --> "1" Driver : assigned to
-    Trip "*" --> "1" Vehicle : uses
-    MaintenanceRecord "*" --> "1" Vehicle : services
-    FleetService ..> Trip : manages
-    FleetService ..> MaintenanceRecord : manages
+### Вариант 1: Через Docker Compose (рекомендуется)
+```bash
+docker compose up --build
 ```
 
-## Как запустить в VS Code или IntelliJ IDEA
-1. Распакуйте архив и откройте папку `fleet-management-project` в IDE.
-2. Запустите демонстрацию:
-   ```bash
-   mvn spring-boot:run
-   ```
-3. Или запустите автотесты:
-   ```bash
-   mvn test
-   ```
+### Вариант 2: Через Maven
+```bash
+mvn spring-boot:run
+```
+
+### Запуск автотестов
+```bash
+mvn test
+```
+
+## Веб-интерфейс (после запуска)
+* **Панель управления автопарком:** http://localhost:8080
+* **UML и ER диаграммы:** http://localhost:8080/diagrams.html
+* **Консоль базы данных H2:** http://localhost:8080/h2-console (JDBC URL: `jdbc:h2:mem:fleetdb`, User: `sa`, Password: пустой)

@@ -182,8 +182,9 @@ erDiagram
 stateDiagram-v2
     [*] --&gt; AVAILABLE : Регистрация авто в парке
     AVAILABLE --&gt; IN_USE : startTrip() [Водитель свободен и подходит категория]
+    IN_USE --&gt; IN_USE : performMaintenance() [Дозаправка / работы в рейсе 24/7]
     IN_USE --&gt; NEEDS_MAINTENANCE : finishTrip() [Возврат из рейса]
-    NEEDS_MAINTENANCE --&gt; AVAILABLE : performMaintenance() [Будни ПН-ПТ 08:00-17:00]
+    NEEDS_MAINTENANCE --&gt; AVAILABLE : performMaintenance() [ТО на базе ПН-ПТ 08:00-17:00]
         </div>
     </div>
 

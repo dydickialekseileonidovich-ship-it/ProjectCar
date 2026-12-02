@@ -91,4 +91,46 @@ public class FleetServiceTest {
         assertTrue(record.getDescription().contains("Дозаправка"));
         assertEquals(VehicleStatus.IN_USE, truck.getStatus());
     }
+
+    /**
+     * Тест 5: Занятый водитель не может одновременно начать второй рейс на другом автомобиле.
+     */
+    @Test
+    void testBusyDriverCannotStartSecondTrip() {
+        Vehicle secondTruck = vehicleRepo.save(new Vehicle("T888TT", "Scania R500", VehicleCategory.TRUCK));
+        LocalDateTime start = LocalDateTime.of(2026, 11, 16, 9, 0);
+        fleetService.startTrip(driver.getId(), truck.getId(), start);
+
+        assertThrows(IllegalStateException.class, () ->
+                fleetService.startTrip(driver.getId(), secondTruck.getId(), start.plusHours(1))
+        );
+    }
+
+    /**
+     * Тест 6: Послерейсовое ТО на базе запрещено в выходные дни (суббота/воскресенье).
+     */
+    @Test
+    void testMaintenanceOnWeekendThrowsException() {
+        LocalDateTime start = LocalDateTime.of(2026, 11, 21, 8, 0); // Суббота
+        Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
+        fleetService.finishTrip(trip.getId(), start.plusHours(3));
+
+        LocalDateTime saturdayNoon = LocalDateTime.of(2026, 11, 21, 12, 0);
+        assertThrows(IllegalStateException.class, () ->
+                fleetService.performMaintenance(truck.getId(), "Мойка", saturdayNoon)
+        );
+    }
+
+    /**
+     * Тест 7: Проверка корректности формирования аналитических отчетов по часам и поездкам.
+     */
+    @Test
+    void testReportsCalculation() {
+        LocalDateTime start = LocalDateTime.of(2026, 11, 16, 8, 0);
+        Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
+        fleetService.finishTrip(trip.getId(), start.plusHours(7));
+
+        assertEquals(7L, fleetService.getDriverWorkHoursReport().get("Алексей Смирнов"));
+        assertEquals(1L, fleetService.getVehicleUsageReport().get("MAN TGX (T999TT)"));
+    }
 }

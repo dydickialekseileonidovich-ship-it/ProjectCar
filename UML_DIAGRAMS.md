@@ -144,6 +144,8 @@ stateDiagram-v2
 
     AVAILABLE --> IN_USE : startTrip()\n[Водитель свободен И имеет нужную категорию]
 
+    IN_USE --> IN_USE : performMaintenance()\n[Дозаправка / путевые работы в рейсе 24/7]
+
     IN_USE --> NEEDS_MAINTENANCE : finishTrip()\n[Рейс завершен, водитель освобожден]
 
     NEEDS_MAINTENANCE --> AVAILABLE : performMaintenance()\n[Только ПН-ПТ с 08:00 до 17:00]
@@ -204,7 +206,10 @@ flowchart TD
     CheckCat -- Да --> CheckVeh{"Статус авто AVAILABLE?"}
     CheckVeh -- Нет --> Err3["Ошибка: Авто в рейсе или ждет ТО"]
     CheckVeh -- Да --> DoStart["driver.busy = true\nvehicle.status = IN_USE\nСохранение Trip в БД"]
-    DoStart --> Finish["Завершение рейса: finishTrip()\ndriver.busy = false\nvehicle.status = NEEDS_MAINTENANCE"]
+    DoStart --> InTripRefuel{"Нужна дозаправка\nв пути?"}
+    InTripRefuel -- Да --> SaveRefuel["performMaintenance() 24/7\nЗапись '[В рейсе] ...'\nСтатус остается IN_USE"]
+    SaveRefuel --> Finish
+    InTripRefuel -- Нет --> Finish["Завершение рейса: finishTrip()\ndriver.busy = false\nvehicle.status = NEEDS_MAINTENANCE"]
     Finish --> MaintReq["Запрос на ТО: performMaintenance()"]
     MaintReq --> CheckTime{"Будний день (ПН-ПТ)\nи время 08:00–17:00?"}
     CheckTime -- Нет --> Err4["Ошибка: ТО работает только в будни 08:00–17:00"]

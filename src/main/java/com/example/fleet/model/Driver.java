@@ -1,6 +1,7 @@
 package com.example.fleet.model;
 
 import jakarta.persistence.*;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -33,7 +34,7 @@ public class Driver {
 
     public Driver(String fullName, Set<VehicleCategory> categories) {
         this.fullName = fullName;
-        this.categories = categories;
+        this.categories = categories != null ? new HashSet<>(categories) : new HashSet<>();
     }
 
     public Long getId() { return id; }
