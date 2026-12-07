@@ -14,6 +14,12 @@ public class Vehicle {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Embedded
+    private CargoPermit cargoPermit;
+
+    public CargoPermit getCargoPermit() { return cargoPermit; }
+    public void setCargoPermit(CargoPermit permit) { this.cargoPermit = permit; }
+
     @Version
     private long version;
 

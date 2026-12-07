@@ -25,6 +25,12 @@ public class Driver {
     // Флаг занятости: true — водитель сейчас в рейсе (не может взять вторую машину одновременно)
     private boolean busy = false;
 
+    @Embedded
+    private CargoPermit cargoPermit;
+
+    public CargoPermit getCargoPermit() { return cargoPermit; }
+    public void setCargoPermit(CargoPermit permit) { this.cargoPermit = permit; }
+
     @Version
     private long version;
 

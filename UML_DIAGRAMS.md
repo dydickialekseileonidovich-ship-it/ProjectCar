@@ -13,12 +13,14 @@ classDiagram
     MaintenanceRecord --> Vehicle
     Shipment --> Trip
     class Driver {
+        CargoPermit cargoPermit
         boolean busy
         DriverAbsence absence
         LocalDateTime unavailableUntil
         getCurrentAbsence()
     }
     class Vehicle {
+        CargoPermit cargoPermit
         VehicleCategory category
         LocalDateTime maintenanceStartedAt
         getStatus()
@@ -33,6 +35,10 @@ classDiagram
         String origin
         String destination
         String cargo
+        String cargoClass
+        String unNumber
+        String carriageMode
+        String requiredVehicleType
         LocalDateTime due
         dispatch()
         cancel()
@@ -119,5 +125,9 @@ flowchart TD
     E -->|Нет| F[Начать служебный рейс]
     E -->|Да| G{Заявка открыта?}
     G -->|Нет| X
-    G -->|Да| H[Начать рейс по заявке]
+    G -->|Да| I{Опасный груз?}
+    I -->|Нет| H[Начать рейс по заявке]
+    I -->|Да| J{Подходят оба допуска и тип ТС?}
+    J -->|Да| H
+    J -->|Нет| X
 ```

@@ -59,8 +59,11 @@ public class FleetController {
      */
     @PostMapping("/shipments")
     public Shipment createShipment(@RequestBody Map<String,String> payload) {
-        return shipments.save(new Shipment(payload.get("customer"), payload.get("origin"),
-                payload.get("destination"), payload.get("cargo"), parseTime(payload.get("due"))));
+        Shipment order = new Shipment(payload.get("customer"), payload.get("origin"),
+                payload.get("destination"), payload.get("cargo"), parseTime(payload.get("due")));
+        order.classify(payload.get("cargoClass"), payload.get("unNumber"), payload.get("carriageMode"));
+        order.requireVehicleType(payload.get("requiredVehicleType"));
+        return shipments.save(order);
     }
 
     @PostMapping("/shipments/{id}/cancel")
@@ -116,6 +119,22 @@ public class FleetController {
         String action = payload.get("action");
         return fleetService.performMaintenance(vehicleId, description, time,
                 action == null ? null : MaintenanceAction.valueOf(action));
+    }
+
+    @PostMapping("/drivers/{id}/cargo-permit")
+    @org.springframework.transaction.annotation.Transactional
+    public Driver driverPermit(@PathVariable Long id, @RequestBody Map<String,String> payload) {
+        Driver driver = driverRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Водитель не найден"));
+        driver.setCargoPermit(CargoPermit.from(payload));
+        return driver;
+    }
+
+    @PostMapping("/vehicles/{id}/cargo-permit")
+    @org.springframework.transaction.annotation.Transactional
+    public Vehicle vehiclePermit(@PathVariable Long id, @RequestBody Map<String,String> payload) {
+        Vehicle vehicle = vehicleRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Автомобиль не найден"));
+        vehicle.setCargoPermit(CargoPermit.from(payload));
+        return vehicle;
     }
 
     @PostMapping("/drivers/{driverId}/availability")

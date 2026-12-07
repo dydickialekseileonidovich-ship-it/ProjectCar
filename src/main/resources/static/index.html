@@ -232,6 +232,11 @@
 
     <section class="grid-2 order-grid" data-section="orders">
         <div class="card"><h2>Новая заявка</h2><form id="orderForm"><label for="customer">Заказчик</label><input id="customer" name="customer" required maxlength="255"><label for="origin">Откуда</label><input id="origin" name="origin" required maxlength="255"><label for="destination">Куда</label><input id="destination" name="destination" required maxlength="255"><label for="cargo">Груз</label><input id="cargo" name="cargo" required maxlength="255">
+        <label for="cargoClass">Класс опасности по документам на груз</label>
+        <select name="cargoClass" id="cargoClass" onchange="toggleDanger()"><option value="">Обычный груз</option></select>
+        <fieldset id="dangerDetails" hidden disabled><legend>Опасный груз</legend>
+        <label for="unNumber">Номер ООН (4 цифры)</label><input id="unNumber" name="unNumber" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4">
+        <label for="carriageMode">Способ перевозки</label><select id="carriageMode" name="carriageMode"><option value="PACKAGES">В упаковках</option><option value="TANK">В цистерне</option></select><label for="requiredVehicleType">Требуемый тип ТС по документам</label><select name="requiredVehicleType" id="requiredVehicleType"></select></fieldset>
         <label for="due">Срок доставки</label><input type="datetime-local" id="due" name="due" required>
         <button>Создать заявку</button></form></div>
         <div class="card"><h2>Заявки на перевозку</h2><label for="orderSearch">Поиск по номеру, заказчику, грузу или маршруту</label>
@@ -241,13 +246,13 @@
     <div class="grid-3" data-section="dispatch">
         <!-- 1. Начать рейс -->
         <div class="card">
-            <h2>Выпустить в рейс</h2><label for="shipmentSelect">Заявка на перевозку</label><select id="shipmentSelect"></select>
+            <h2>Выпустить в рейс</h2><label for="shipmentSelect">Заявка на перевозку</label><select id="shipmentSelect" onchange="updateEligibleVehicles()"></select>
             <label>Водитель</label>
             <select id="startDriver"></select>
             <label>Автомобиль</label>
             <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
             <label>Дата и время выезда (по умолчанию сейчас)</label>
-            <input type="datetime-local" id="startTime">
+            <input type="datetime-local" id="startTime" oninput="updateEligibleVehicles()">
             <button onclick="startTrip()">Начать рейс</button>
         </div>
 
@@ -283,6 +288,16 @@
         </div>
     </div>
 
+    <section class="card" data-section="fleet"><h2>Допуск к перевозке опасных грузов</h2>
+        <p>Укажите разрешённые классы и способ перевозки по проверенным документам водителя или машины.</p>
+        <form id="permitForm"><label for="permitKind">Чей допуск</label><select id="permitKind" onchange="listPermitHolders(true)"><option value="drivers">Водитель</option><option value="vehicles">Автомобиль</option></select>
+        <label for="permitHolder">Владелец допуска</label><select id="permitHolder" onchange="showPermit()" required></select>
+        <label for="permitClasses">Классы груза (можно выбрать несколько)</label><select id="permitClasses" multiple size="5" required></select>
+        <label for="permitScope">Разрешённый способ перевозки</label><select id="permitScope"><option value="PACKAGES">В упаковках</option><option value="TANK">В цистерне</option><option value="BOTH">В упаковках и цистерне</option></select>
+        <div id="permitTypeField" hidden><label for="permitType">Тип ТС по свидетельству</label><select id="permitType"></select></div><label for="permitDoc">Документ или основание допуска</label><input id="permitDoc" required maxlength="200">
+        <label for="permitUntil">Действует по</label><input type="date" id="permitUntil" required>
+        <button>Сохранить допуск</button><button type="button" class="secondary" id="revokePermit" onclick="savePermit(true)">Отозвать допуск</button></form>
+    </section>
     <div class="grid-2" data-section="fleet">
         <div class="card">
             <h2>Отпуск и отдых водителя</h2>
@@ -538,9 +553,77 @@
         if (!board.childElementCount) board.append(shiftRow('Автопарк пуст','Добавьте транспорт в разделе «Транспорт и водители».'));
     }
 
+    const hazardClasses = [
+        ['1','Взрывчатые вещества и изделия'],['2','Газы'],['3','Легковоспламеняющиеся жидкости'],
+        ['4.1','Легковоспламеняющиеся твёрдые и родственные вещества'],['4.2','Самовозгорающиеся вещества'],
+        ['4.3','Выделяют воспламеняющиеся газы при контакте с водой'],['5.1','Окисляющие вещества'],
+        ['5.2','Органические пероксиды'],['6.1','Токсичные вещества'],['6.2','Инфекционные вещества'],
+        ['7','Радиоактивные материалы'],['8','Коррозионные вещества'],['9','Прочие опасные вещества и изделия']
+    ];
+    for (const [value,name] of hazardClasses) {
+        for (const id of ['cargoClass','permitClasses']) document.getElementById(id).add(new Option(value + ' · ' + name,value));
+    }
+    for (const id of ['requiredVehicleType','permitType']) {
+        const input = document.getElementById(id);
+        input.add(new Option(id === 'permitType' ? 'Не указан' : 'Особый тип не требуется',''));
+        for (const type of ['EX/II','EX/III','FL','AT','MEMU']) input.add(new Option(type,type));
+    }
+    function toggleDanger() {
+        const details = document.getElementById('dangerDetails');
+        details.disabled = details.hidden = !document.getElementById('cargoClass').value;
+    }
+    document.getElementById('orderForm').addEventListener('reset', () => setTimeout(toggleDanger,0));
+
+    function permitItems() {
+        return document.getElementById('permitKind').value === 'drivers' ? drivers : vehicles;
+    }
+    function listPermitHolders(force = false) {
+        const previous = document.getElementById('permitHolder').value;
+        fillSelect('permitHolder',permitItems(), item => item.fullName || vehicleLabel(item),'Нет записей');
+        if (force || previous !== document.getElementById('permitHolder').value) showPermit();
+    }
+    function showPermit() {
+        const item = permitItems().find(item => String(item.id) === document.getElementById('permitHolder').value);
+        const permit = item?.cargoPermit;
+        document.getElementById('permitTypeField').hidden = document.getElementById('permitKind').value !== 'vehicles';
+        document.getElementById('permitType').value = permit?.vehicleType || '';
+        for (const option of document.getElementById('permitClasses').options) option.selected = !!permit?.classes.includes(option.value);
+        document.getElementById('permitScope').value = permit?.scope || 'PACKAGES';
+        document.getElementById('permitDoc').value = permit?.document || '';
+        document.getElementById('permitUntil').value = permit?.until || '';
+        document.getElementById('revokePermit').disabled = !permit;
+    }
+    async function savePermit(revoke) {
+        const holder = document.getElementById('permitHolder').value;
+        if (!holder || (revoke && !confirm('Отозвать выбранный допуск?'))) return;
+        const payload = revoke ? {operation:'revoke'} : {
+            classes:Array.from(document.getElementById('permitClasses').selectedOptions,o => o.value).join(','),
+            scope:document.getElementById('permitScope').value, document:document.getElementById('permitDoc').value,
+            vehicleType:document.getElementById('permitKind').value === 'vehicles' ? document.getElementById('permitType').value : '',
+            until:document.getElementById('permitUntil').value
+        };
+        if (await submitOperation('/api/' + document.getElementById('permitKind').value + '/' + holder + '/cargo-permit',
+                payload,revoke ? 'Допуск отозван' : 'Допуск сохранён')) showPermit();
+    }
+    document.getElementById('permitForm').onsubmit = event => { event.preventDefault(); savePermit(false); };
+
+    function clearedForShipment(item) {
+        const order = orders.find(o => String(o.id) === document.getElementById('shipmentSelect').value);
+        if (!order?.cargoClass) return true;
+        const permit = item.cargoPermit;
+        const day = (document.getElementById('startTime').value || localNow()).slice(0,10);
+        return permit && (!item.licensePlate || !order.requiredVehicleType || permit.vehicleType === order.requiredVehicleType)
+            && permit.until >= day && permit.classes.includes(order.cargoClass)
+            && (permit.scope === 'BOTH' || permit.scope === order.carriageMode);
+    }
+    function updateEligibleVehicles() {
+        fillSelect('startVehicle', vehicles.filter(v => v.status === 'AVAILABLE' && clearedForShipment(v)),
+            v => vehicleLabel(v) + ' — ' + categoryLabels[v.category], 'Нет доступных автомобилей с нужным допуском');
+        updateEligibleDrivers();
+    }
     function updateEligibleDrivers() {
         const vehicle = vehicles.find(v => String(v.id) === document.getElementById('startVehicle').value);
-        fillSelect('startDriver', drivers.filter(d => !d.busy && !d.currentAbsence && vehicle && d.categories.includes(vehicle.category)),
+        fillSelect('startDriver', drivers.filter(d => !d.busy && !d.currentAbsence && clearedForShipment(d) && vehicle && d.categories.includes(vehicle.category)),
             d => d.fullName, 'Нет доступных водителей нужной категории');
     }
 
@@ -555,11 +638,11 @@
             const overdue = ['OPEN','IN_TRANSIT'].includes(order.status) && order.due.slice(0,16) < localNow();
             row.innerHTML = '<small>№ ' + order.id + ' · ' + orderStates[order.status] + (overdue ? ' · Срок истёк' : '') + '</small><h3>' +
                 escapeHtml(order.origin) + ' → ' + escapeHtml(order.destination) + '</h3><p>' + escapeHtml(order.customer) + ' · ' +
-                escapeHtml(order.cargo) + '</p><p>Доставка до ' + order.due.replace('T',' ') + (order.tripId ? ' · Рейс № ' + order.tripId : '') + '</p>';
+                escapeHtml(order.cargo) + (order.cargoClass ? ' · Класс ' + escapeHtml(order.cargoClass) + ' · UN ' + escapeHtml(order.unNumber) + (order.carriageMode === 'TANK' ? ' · Цистерна' : ' · В упаковках') + (order.requiredVehicleType ? ' · ' + escapeHtml(order.requiredVehicleType) : '') : '') + '</p><p>Доставка до ' + order.due.replace('T',' ') + (order.tripId ? ' · Рейс № ' + order.tripId : '') + '</p>';
             if (order.status === 'OPEN') {
                 const dispatch = document.createElement('button');
                 dispatch.textContent = 'Назначить рейс';
-                dispatch.onclick = () => { document.getElementById('shipmentSelect').value = order.id; location.hash = 'dispatch'; };
+                dispatch.onclick = () => { goToControl('dispatch','shipmentSelect',order.id); };
                 const cancel = document.createElement('button');
                 cancel.textContent = 'Отменить';
                 cancel.className = 'secondary';
@@ -703,8 +786,8 @@
             document.getElementById(id).textContent = vehicles.filter(v => v.status === status).length;
         }
         vBody.innerHTML = '';
-        fillSelect('startVehicle', vehicles.filter(v => v.status === 'AVAILABLE'),
-            v => vehicleLabel(v) + ' — ' + categoryLabels[v.category], 'Нет доступных автомобилей');
+        updateEligibleVehicles();
+        listPermitHolders();
         fillSelect('writeOffVehicle', vehicles.filter(v => v.status !== 'WRITTEN_OFF'),
             v => vehicleLabel(v) + ' — ' + statusLabels[v.status], 'Нет автомобилей для списания');
         updateMaintenanceVehicles();

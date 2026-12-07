@@ -14,6 +14,10 @@ public class Shipment {
     private String destination;
     private String cargo;
     private LocalDateTime due;
+    private String requiredVehicleType;
+    private String cargoClass;
+    private String unNumber;
+    private String carriageMode;
     private boolean cancelled;
     private boolean delivered;
     @OneToOne
@@ -41,8 +45,44 @@ public class Shipment {
         if (trip != null || cancelled) throw new IllegalStateException("Заявка уже обработана");
     }
 
+    public void classify(String cargoClass, String unNumber, String mode) {
+        if (cargoClass == null || cargoClass.isBlank()) {
+            if ((unNumber != null && !unNumber.isBlank()) || (mode != null && !mode.isBlank()))
+                throw new IllegalArgumentException("Укажите класс опасного груза");
+            return;
+        }
+        if (!CargoPermit.CLASSES.contains(cargoClass) || unNumber == null || !unNumber.matches("[0-9]{4}")
+                || !("PACKAGES".equals(mode) || "TANK".equals(mode)))
+            throw new IllegalArgumentException("Проверьте класс, четырёхзначный номер ООН и способ перевозки");
+        this.cargoClass = cargoClass;
+        this.unNumber = unNumber;
+        carriageMode = mode;
+    }
+
+    public void requireVehicleType(String type) {
+        if (type == null || type.isBlank()) return;
+        if (cargoClass == null || !CargoPermit.VEHICLE_TYPES.contains(type))
+            throw new IllegalArgumentException("Проверьте требуемый тип ТС по ДОПОГ");
+        requiredVehicleType = type;
+    }
+
+    public String getRequiredVehicleType() { return requiredVehicleType; }
+    public String getCargoClass() { return cargoClass; }
+    public String getUnNumber() { return unNumber; }
+    public String getCarriageMode() { return carriageMode; }
+
     public void dispatch(Trip trip) {
         requireOpen();
+        if (cargoClass != null) {
+            var date = trip.getStartTime().toLocalDate();
+            CargoPermit driver = trip.getDriver().getCargoPermit();
+            CargoPermit vehicle = trip.getVehicle().getCargoPermit();
+            if (driver == null || !driver.covers(cargoClass, carriageMode, date))
+                throw new IllegalStateException("Нет действующего допуска водителя для этого груза и способа перевозки");
+            if (vehicle == null || !vehicle.covers(cargoClass, carriageMode, date)
+                    || (requiredVehicleType != null && !requiredVehicleType.equals(vehicle.getVehicleType())))
+                throw new IllegalStateException("Нет действующего допуска автомобиля для этого груза и способа перевозки");
+        }
         this.trip = trip;
     }
 
