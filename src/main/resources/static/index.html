@@ -208,6 +208,7 @@
 <div class="container">
     <aside><div class="brand"><b aria-hidden="true">А</b><div>Автолиния<small>Грузовой автопарк</small></div></div>
         <nav aria-label="Разделы"><a href="#overview">Обзор смены</a><a href="#orders">Заявки</a><a href="#dispatch">Рейсы и работы</a><a href="#fleet">Транспорт и водители</a><a href="#history">Журналы</a><a href="#reports">Отчёты</a></nav>
+        <button id="logout" type="button" onclick="signOut()">Выйти</button>
         <div class="base">База автопарка<strong>Минск, Беларусь</strong></div>
     </aside>
     <main>
@@ -438,6 +439,23 @@
 </main></div>
 
 <script>
+    async function fleetFetch(url, options = {}) {
+        if (options.method === 'POST') {
+            const response = await fetch('/auth/csrf');
+            const csrf = await response.json();
+            options.headers = {...options.headers, 'X-CSRF-TOKEN': csrf.token};
+        }
+        const result = await fetch(url, options);
+        if (result.status === 401) location.replace('/login.html');
+        return result;
+    }
+
+    async function signOut() {
+        const response = await fleetFetch('/logout', {method:'POST'});
+        if (response.ok) location.replace('/login.html');
+        else showAlert('Не удалось выйти. Попробуйте ещё раз.', true);
+    }
+
     let orders = [], drivers = [];
     const orderStates = {OPEN:'К выпуску', IN_TRANSIT:'В пути', AWAITING_CONFIRMATION:'Ожидает подтверждения доставки', DELIVERED:'Доставлена', INTERRUPTED:'Рейс прерван', CANCELLED:'Отменена'};
 
@@ -631,7 +649,7 @@
 
     async function submitOperation(path, payload, success) {
         try {
-            const response = await fetch(path, {
+            const response = await fleetFetch(path, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
@@ -666,7 +684,7 @@
     }
 
     async function loadDashboard() {
-        const res = await fetch('/api/dashboard');
+        const res = await fleetFetch('/api/dashboard');
         if (!res.ok) throw new Error('Панель недоступна');
         const data = await res.json();
 
@@ -764,7 +782,7 @@
         if (!document.getElementById('startDriver').value || !document.getElementById('startVehicle').value) {
             return showAlert('Выберите доступных водителя и автомобиль', true);
         }
-        const res = await fetch('/api/trips/start', {
+        const res = await fleetFetch('/api/trips/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -783,7 +801,7 @@
     async function finishTrip() {
         const tripId = document.getElementById('finishTripSelect').value;
         if (!tripId) return showAlert('Нет активного рейса для завершения', true);
-        const res = await fetch(`/api/trips/${tripId}/finish`, {
+        const res = await fleetFetch(`/api/trips/${tripId}/finish`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -818,7 +836,7 @@
         const categories = Array.from(document.querySelectorAll('input[name="driverCat"]:checked')).map(el => el.value);
         if (!fullName) return showAlert('Введите ФИО водителя', true);
         if (categories.length === 0) return showAlert('Выберите хотя бы одну категорию прав', true);
-        const res = await fetch('/api/drivers', {
+        const res = await fleetFetch('/api/drivers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ fullName, categories })
@@ -835,7 +853,7 @@
         const model = document.getElementById('newVehicleModel').value.trim();
         const category = document.getElementById('newVehicleCategory').value;
         if (!licensePlate || !model) return showAlert('Заполните госномер и модель автомобиля', true);
-        const res = await fetch('/api/vehicles', {
+        const res = await fleetFetch('/api/vehicles', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ licensePlate, model, category })

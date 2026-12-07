@@ -1,6 +1,3 @@
 :80 {
-    basic_auth {
-        dispatcher {$FLEET_PASSWORD_HASH}
-    }
     reverse_proxy fleet-app:8080
 }

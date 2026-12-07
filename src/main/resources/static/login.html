@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Автолиния</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#edf1e8;color:#21352a;font-family:system-ui,sans-serif;padding:20px}
+main{width:min(100%,410px);background:white;border:1px solid #d5ddcf;border-radius:14px;padding:32px}
+.brand{font-weight:700;color:#47603f}h1{font-size:30px;line-height:1.15}label{display:block;font-weight:600;margin:18px 0 6px}
+input,button{width:100%;padding:12px;border:1px solid #aeb9aa;border-radius:6px;font:inherit}
+button{margin-top:22px;background:#354d30;color:white;cursor:pointer;font-weight:600}#error{color:#91291c}
+</style></head>
+<body><main><div class="brand">Автолиния</div><h1>Вход в диспетчерскую</h1>
+<form action="/login" method="post">
+<label for="username">Логин</label><input id="username" name="username" autocomplete="username" required autofocus>
+<label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<input type="hidden" name="_csrf"><p id="error" role="alert"></p><button>Войти</button></form></main>
+<script>
+const form = document.querySelector('form');
+const error = document.getElementById('error');
+if (new URLSearchParams(location.search).has('error')) error.textContent = 'Неверный логин или пароль.';
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+        const response = await fetch('/auth/csrf');
+        if (!response.ok) throw new Error();
+        form.elements._csrf.value = (await response.json()).token;
+        form.submit();
+    } catch { error.textContent = 'Не удалось связаться с сервером. Попробуйте ещё раз.'; }
+});
+</script></body></html>

@@ -3,6 +3,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
+      FLEET_ADMIN_PASSWORD: ${FLEET_ADMIN_PASSWORD:-1}
       SERVER_ADDRESS: 0.0.0.0
     volumes:
       - fleet-data:/app/data
@@ -14,7 +15,6 @@ services:
     ports:
       - "127.0.0.1:${FLEET_PORT:-8080}:80"
     environment:
-      FLEET_PASSWORD_HASH: ${FLEET_PASSWORD_HASH:?Set the dispatcher password hash in .env}
       NO_PROXY: fleet-app,localhost,127.0.0.1
       no_proxy: fleet-app,localhost,127.0.0.1
     volumes:
