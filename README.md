@@ -49,6 +49,8 @@
 | `POST` | `/api/trips/start` | Выпуск автомобиля в рейс (24/7) |
 | `POST` | `/api/trips/{tripId}/finish` | Завершение рейса (авто переходит в `NEEDS_MAINTENANCE`) |
 | `POST` | `/api/maintenance` | Действия `REFUEL`, `ROADSIDE_REPAIR`, `BREAKDOWN`, `BASE_SERVICE` (постановка на ТО), `CONFIRM_SERVICE` (подтверждение результата) |
+| `POST` | `/api/drivers/{id}/cargo-permit` | Регистрация, замена или отзыв допуска водителя |
+| `POST` | `/api/vehicles/{id}/cargo-permit` | Регистрация, замена или отзыв допуска машины |
 | `POST` | `/api/drivers/{driverId}/availability` | Отпуск, отдых или возврат водителя |
 | `POST` | `/api/vehicles/{vehicleId}/write-off` | Списание с указанием причины |
 | `POST` | `/api/shipments` | Создание заявки |
