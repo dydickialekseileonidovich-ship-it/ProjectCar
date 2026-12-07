@@ -7,5 +7,7 @@ package com.example.fleet.model;
 public enum VehicleStatus {
     AVAILABLE,          // Свободна, обслужена и готова к выезду в рейс
     IN_USE,             // Находится в рейсе прямо сейчас
-    NEEDS_MAINTENANCE   // Вернулась из рейса и обязана пройти ТО перед следующей поездкой
+    NEEDS_MAINTENANCE,  // Требуется ТО перед следующей поездкой
+    UNDER_MAINTENANCE,
+    WRITTEN_OFF
 }

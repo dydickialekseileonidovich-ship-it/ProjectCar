@@ -1,6 +1,7 @@
 package com.example.fleet.model;
 
 import jakarta.persistence.*;
+import java.time.LocalDateTime;
 
 /**
  * JPA-сущность "Автомобиль". Хранится в таблице "vehicles".
@@ -12,6 +13,9 @@ public class Vehicle {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Version
+    private long version;
 
     // Государственный регистрационный номер (уникальный, не может быть пустым)
     @Column(unique = true, nullable = false)
@@ -32,6 +36,8 @@ public class Vehicle {
     private VehicleStatus status = VehicleStatus.AVAILABLE;
 
     // Пустой конструктор для JPA/Hibernate
+    private LocalDateTime maintenanceStartedAt;
+
     public Vehicle() {}
 
     public Vehicle(String licensePlate, String model, VehicleCategory category) {
@@ -44,6 +50,11 @@ public class Vehicle {
     public String getLicensePlate() { return licensePlate; }
     public String getModel() { return model; }
     public VehicleCategory getCategory() { return category; }
-    public VehicleStatus getStatus() { return status; }
-    public void setStatus(VehicleStatus status) { this.status = status; }
+    public VehicleStatus getStatus() {
+        return maintenanceStartedAt != null && status == VehicleStatus.NEEDS_MAINTENANCE
+                ? VehicleStatus.UNDER_MAINTENANCE : status;
+    }
+    public LocalDateTime getMaintenanceStartedAt() { return maintenanceStartedAt; }
+    public void startMaintenance(LocalDateTime time) { maintenanceStartedAt = time; }
+    public void setStatus(VehicleStatus status) { this.status = status; maintenanceStartedAt = null; }
 }

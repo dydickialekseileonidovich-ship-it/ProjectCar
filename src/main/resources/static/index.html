@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Автопарк — Система управления (Вариант 4)</title>
+    <title>Автолиния · Диспетчерская</title>
     <style>
         :root {
             --bg: #f1f5f9;
@@ -136,6 +136,7 @@
         .st-AVAILABLE { background: #dcfce7; color: #166534; }
         .st-IN_USE { background: #dbeafe; color: #1e40af; }
         .st-NEEDS_MAINTENANCE { background: #fef3c7; color: #92400e; }
+        .st-WRITTEN_OFF { background: #fee2e2; color: #991b1b; }
         .cat-badge {
             background: #f1f5f9;
             color: #334155;
@@ -161,73 +162,167 @@
             cursor: pointer;
         }
         .checkbox-group input { width: auto; margin: 0; }
+        :root {--primary:#12665b;--primary-hover:#0c4c46;--bg:#f4f6f4}
+        header {background:#123d3a;color:white;padding:28px 32px;border:0}
+        header h1 {font-size:clamp(28px,4vw,44px);letter-spacing:-.04em}
+        header p,header span {color:#b6d9cd}
+        .summary {display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+        .summary div {padding:18px;background:white;border:1px solid var(--border);border-radius:12px;color:#415652}
+        .summary strong {display:block;font-size:32px;color:#123d3a}
+        nav {display:flex;flex-wrap:wrap;gap:4px;margin:20px 0}
+        nav a {padding:10px 14px;border-radius:8px;color:#334944;text-decoration:none}
+        nav a[aria-current="page"] {background:#d9ebe4;font-weight:650}
+        article {border-top:1px solid var(--border);padding:16px 0}
+        article h3,article p {margin:6px 0}
+        article button {width:auto;margin:8px 8px 0 0}
+        .secondary {background:#e8eeeb;color:#23483f}
+        .secondary:hover {background:#d9e5e0}
+        .card {min-width:0;overflow:auto}
+        .order-grid {grid-template-columns:minmax(260px,1fr) minmax(0,2fr)}
+        [hidden] {display:none!important}
+        @media(max-width:750px){body{padding:12px}.grid-2,.grid-3{grid-template-columns:minmax(0,1fr)}.summary{grid-template-columns:repeat(2,1fr)}header{padding:20px}header span{font-size:12px}}
+        body{padding:0;background:#f4f4ef;color:#212921;--primary:#354d30;--primary-hover:#263c23}
+        .container{max-width:none;display:grid;grid-template-columns:220px minmax(0,1fr);margin:0}
+        aside{background:#203127;color:#eff4e8;padding:32px 18px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+        .brand{display:flex;align-items:center;gap:12px;font-size:23px;font-weight:700}
+        .brand b{background:#d2ed86;color:#23372b;padding:5px 11px;border-radius:6px;font-style:italic}
+        .brand small,.base{display:block;color:#b5c5b9;font-size:12px;font-weight:400}
+        aside nav{display:grid;gap:6px;margin-top:44px}
+        aside nav a{color:#d8e3d8;border-radius:5px}aside nav a[aria-current=page]{background:#d2ed86;color:#243626}
+        .base{margin-top:auto;border-top:1px solid #536257;padding-top:18px}.base strong{display:block;color:white;margin-top:5px}
+        main{min-width:0;padding:32px clamp(18px,3vw,52px) 60px}
+        header{background:none;color:#203127;padding:0 0 22px;margin-bottom:24px;border:0;border-bottom:1px solid #cdd4c9;border-radius:0;box-shadow:none}
+        header p,header span{color:#526651}header p{margin-bottom:6px}.header-meta{text-align:right;font-size:13px}.header-meta span{display:block;margin-top:5px}
+        .summary{gap:12px;margin:0 0 20px}.summary a{background:#fff;border:1px solid #d5dacd;border-radius:9px;padding:18px;text-decoration:none;color:#485747;font-size:14px}.summary a:nth-child(2){background:#e8f2d9}.summary strong{font-size:38px;margin-top:12px;line-height:1;color:#203127}
+        .shift-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:18px}
+        .card{border-radius:9px;border-color:#d6dbd0}
+        .section-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+        .section-title a{color:#456541;font-size:13px;text-underline-offset:3px}
+        .shift-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #e1e4dc;padding:14px 0}
+        .shift-row small{display:block;color:#566353;margin-top:4px}.shift-row button{width:auto;white-space:nowrap;background:#e8eedf;color:#2d492e}
+        @media(max-width:900px){.container{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto;padding:14px 18px}.brand{font-size:19px}aside nav{display:flex;flex-wrap:wrap;margin:12px 0 0}.base{position:absolute;top:14px;right:18px;border:0;padding:0}.base strong{margin:0}.shift-grid{grid-template-columns:1fr}main{padding-top:22px}}
+        @media(max-width:520px){header{align-items:flex-start}.header-meta{max-width:104px;font-size:11px}.summary{gap:7px}.summary a{padding:13px}aside nav a{padding:7px 9px;font-size:13px}}
     </style>
 </head>
 <body>
 <div class="container">
-    <header>
-        <div>
-            <h1>Панель управления «Автопарк» (Вариант 4)</h1>
-            <p>Java 17 • Spring Boot 3 • Spring Data JPA (Hibernate) • H2 Database</p>
+    <aside><div class="brand"><b aria-hidden="true">А</b><div>Автолиния<small>Грузовой автопарк</small></div></div>
+        <nav aria-label="Разделы"><a href="#overview">Обзор смены</a><a href="#orders">Заявки</a><a href="#dispatch">Рейсы и работы</a><a href="#fleet">Транспорт и водители</a><a href="#history">Журналы</a><a href="#reports">Отчёты</a></nav>
+        <div class="base">База автопарка<strong>Минск, Беларусь</strong></div>
+    </aside>
+    <main>
+    <header><div><p>Диспетчерская автопарка</p><h1 id="pageTitle">Обзор смены</h1></div><div class="header-meta"><time id="shiftDate"></time><span>Минское время · UTC+3</span></div></header>
+    <section data-section="overview">
+        <div class="summary" aria-label="Сводка по автопарку">
+            <a href="#orders">К выпуску<strong id="openCount">—</strong></a>
+            <a href="#dispatch">Машины в рейсе<strong id="activeCount">—</strong></a>
+            <a href="#fleet">Готовы к выезду<strong id="readyCount">—</strong></a>
+            <a href="#dispatch">Требуют ТО<strong id="serviceCount">—</strong></a>
         </div>
-        <div class="header-links">
-            <a href="/diagrams.html" target="_blank">UML и ER Диаграммы</a>
-            <a href="/h2-console" target="_blank">База данных H2 Console</a>
+        <div class="shift-grid">
+            <section class="card"><div class="section-title"><h2>Текущие рейсы</h2><a href="#dispatch">Выпустить в рейс ↗</a></div><div id="runningList"></div></section>
+            <section class="card"><div class="section-title"><h2>Задачи смены</h2><a href="#orders">Все заявки ↗</a></div><div id="taskList"></div></section>
         </div>
-    </header>
+        <section class="card"><div class="section-title"><h2>Транспорт на линии и на базе</h2><a href="#fleet">Управление парком ↗</a></div>
+        <div id="fleetBoard"></div></section>
+    </section>
+    <div id="alertBox" role="status"></div>
 
-    <div id="alertBox"></div>
 
+    <section class="grid-2 order-grid" data-section="orders">
+        <div class="card"><h2>Новая заявка</h2><form id="orderForm"><label for="customer">Заказчик</label><input id="customer" name="customer" required maxlength="255"><label for="origin">Откуда</label><input id="origin" name="origin" required maxlength="255"><label for="destination">Куда</label><input id="destination" name="destination" required maxlength="255"><label for="cargo">Груз</label><input id="cargo" name="cargo" required maxlength="255">
+        <label for="due">Срок доставки</label><input type="datetime-local" id="due" name="due" required>
+        <button>Создать заявку</button></form></div>
+        <div class="card"><h2>Заявки на перевозку</h2><label for="orderSearch">Поиск по номеру, заказчику, грузу или маршруту</label>
+        <input id="orderSearch" type="search" oninput="renderOrders()"><div id="orderList"></div></div>
+    </section>
     <!-- Панель управления операциями -->
-    <div class="grid-3">
+    <div class="grid-3" data-section="dispatch">
         <!-- 1. Начать рейс -->
         <div class="card">
-            <h2>1. Отправить авто в рейс (24/7)</h2>
+            <h2>Выпустить в рейс</h2><label for="shipmentSelect">Заявка на перевозку</label><select id="shipmentSelect"></select>
             <label>Водитель</label>
             <select id="startDriver"></select>
             <label>Автомобиль</label>
-            <select id="startVehicle"></select>
-            <label>Дата и время выезда</label>
-            <input type="datetime-local" id="startTime" value="2026-11-17T09:00">
+            <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
+            <label>Дата и время выезда (по умолчанию сейчас)</label>
+            <input type="datetime-local" id="startTime">
             <button onclick="startTrip()">Начать рейс</button>
         </div>
 
         <!-- 2. Завершить рейс -->
         <div class="card">
-            <h2>2. Завершить активный рейс</h2>
+            <h2>Закрыть рейс</h2>
             <label>Активный рейс</label>
             <select id="finishTripSelect"></select>
-            <label>Дата и время возврата</label>
-            <input type="datetime-local" id="finishTime" value="2026-11-17T15:00">
+            <label>Дата и время возврата (по умолчанию сейчас)</label>
+            <input type="datetime-local" id="finishTime">
             <div class="hint">После возврата авто получит статус «Требует ТО»</div>
             <button onclick="finishTrip()">Завершить рейс</button>
         </div>
 
         <!-- 3. Провести ТО или заправку в пути -->
         <div class="card">
-            <h2>3. ТО на базе / Заправка в рейсе</h2>
+            <h2>Работы с автомобилем</h2>
+            <label for="maintAction">Действие</label>
+            <select id="maintAction" onchange="updateMaintenanceVehicles()">
+                <option value="REFUEL">Дозаправка в рейсе</option>
+                <option value="ROADSIDE_REPAIR">Ремонт в пути с продолжением рейса</option>
+                <option value="BREAKDOWN">Поломка с остановкой рейса</option>
+                <option value="BASE_SERVICE">Поставить на ТО (ПН–ПТ, 08:00–17:00)</option>
+                <option value="CONFIRM_SERVICE">Подтвердить прохождение ТО</option>
+            </select>
             <label>Автомобиль</label>
             <select id="maintVehicle"></select>
             <label>Описание работ</label>
-            <input type="text" id="maintDesc" value="Дозаправка / Мойка и осмотр">
-            <label>Дата и время (ТО на базе: ПН–ПТ 08:00–17:00; Заправка в рейсе: 24/7)</label>
-            <input type="datetime-local" id="maintTime" value="2026-11-17T16:00">
-            <button onclick="performMaintenance()">Внести в список работ</button>
+            <input type="text" id="maintDesc" maxlength="1000" placeholder="Например, заправлено 40 л">
+            <label>Дата и время работ (по умолчанию сейчас)</label>
+            <input type="datetime-local" id="maintTime">
+            <button id="workButton" onclick="performMaintenance()">Внести в список работ</button>
+        </div>
+    </div>
+
+    <div class="grid-2" data-section="fleet">
+        <div class="card">
+            <h2>Отпуск и отдых водителя</h2>
+            <label for="absenceDriver">Водитель</label>
+            <select id="absenceDriver"></select>
+            <label for="absenceStatus">Статус</label>
+            <select id="absenceStatus" onchange="updateAbsenceInput()">
+                <option value="VACATION">В отпуске</option>
+                <option value="REST">На отдыхе</option>
+                <option value="AVAILABLE">Доступен</option>
+            </select>
+            <label for="absenceUntil">Дата и время окончания</label>
+            <input id="absenceUntil" type="datetime-local">
+            <button onclick="saveDriverAvailability()">Сохранить статус</button>
+        </div>
+
+        <div class="card">
+            <h2>Списание автомобиля</h2>
+            <label for="writeOffVehicle">Автомобиль</label>
+            <select id="writeOffVehicle"></select>
+            <label for="writeOffTime">Дата и время списания (по умолчанию сейчас)</label>
+            <input id="writeOffTime" type="datetime-local">
+            <label for="writeOffReason">Причина</label>
+            <input id="writeOffReason" maxlength="1000" placeholder="Укажите причину списания">
+            <div class="hint">При списании в пути рейс завершится, водитель освободится. История сохранится.</div>
+            <button onclick="submitWriteOff()">Списать автомобиль</button>
         </div>
     </div>
 
     <!-- Добавление нового водителя и автомобиля -->
-    <div class="grid-2">
+    <div class="grid-2" data-section="fleet">
         <div class="card">
             <h2>Добавить нового водителя</h2>
             <label>ФИО водителя</label>
             <input type="text" id="newDriverName" placeholder="Например: Сергей Волков">
             <label>Открытые категории прав</label>
             <div class="checkbox-group">
-                <label><input type="checkbox" name="driverCat" value="MOTORCYCLE"> MOTORCYCLE</label>
-                <label><input type="checkbox" name="driverCat" value="CAR" checked> CAR</label>
-                <label><input type="checkbox" name="driverCat" value="TRUCK"> TRUCK</label>
-                <label><input type="checkbox" name="driverCat" value="BUS"> BUS</label>
+                <label><input type="checkbox" name="driverCat" value="MOTORCYCLE"> Мотоцикл</label>
+                <label><input type="checkbox" name="driverCat" value="CAR" checked> Легковой</label>
+                <label><input type="checkbox" name="driverCat" value="TRUCK"> Грузовой</label>
+                <label><input type="checkbox" name="driverCat" value="BUS"> Автобус</label>
             </div>
             <button onclick="addDriver()">Добавить водителя</button>
         </div>
@@ -240,17 +335,17 @@
             <input type="text" id="newVehicleModel" placeholder="Например: Mercedes Sprinter">
             <label>Категория ТС</label>
             <select id="newVehicleCategory">
-                <option value="MOTORCYCLE">MOTORCYCLE</option>
-                <option value="CAR" selected>CAR</option>
-                <option value="TRUCK">TRUCK</option>
-                <option value="BUS">BUS</option>
+                <option value="MOTORCYCLE">Мотоцикл</option>
+                <option value="CAR" selected>Легковой</option>
+                <option value="TRUCK">Грузовой</option>
+                <option value="BUS">Автобус</option>
             </select>
             <button onclick="addVehicle()">Добавить автомобиль</button>
         </div>
     </div>
 
     <!-- Таблицы автомобилей и водителей -->
-    <div class="grid-2">
+    <div class="grid-2" data-section="fleet">
         <div class="card">
             <h2>Автомобили автопарка</h2>
             <table>
@@ -284,9 +379,9 @@
     </div>
 
     <!-- Аналитические отчеты -->
-    <div class="grid-2">
+    <div class="grid-2" data-section="reports">
         <div class="card">
-            <h2>Отчёт 1: Рабочее время водителей (часы)</h2>
+            <h2>Рабочие часы водителей</h2>
             <table>
                 <thead>
                     <tr><th>Водитель</th><th>Суммарная выработка</th></tr>
@@ -296,7 +391,7 @@
         </div>
 
         <div class="card">
-            <h2>Отчёт 2: Интенсивность использования авто</h2>
+            <h2>Рейсы по автомобилям</h2>
             <table>
                 <thead>
                     <tr><th>Автомобиль</th><th>Количество поездок</th></tr>
@@ -307,9 +402,9 @@
     </div>
 
     <!-- Журнал рейсов и журнал ТО -->
-    <div class="grid-2">
+    <div class="grid-2" data-section="history">
         <div class="card">
-            <h2>Журнал рейсов (Trips)</h2>
+            <h2>Журнал рейсов</h2>
             <table>
                 <thead>
                     <tr>
@@ -326,7 +421,7 @@
         </div>
 
         <div class="card">
-            <h2>Журнал ТО (Maintenance Records)</h2>
+            <h2>Журнал работ и списаний</h2>
             <table>
                 <thead>
                     <tr>
@@ -340,13 +435,148 @@
             </table>
         </div>
     </div>
-</div>
+</main></div>
 
 <script>
+    let orders = [], drivers = [];
+    const orderStates = {OPEN:'К выпуску', IN_TRANSIT:'В пути', AWAITING_CONFIRMATION:'Ожидает подтверждения доставки', DELIVERED:'Доставлена', INTERRUPTED:'Рейс прерван', CANCELLED:'Отменена'};
+
+    function navigate() {
+        const links = Array.from(document.querySelectorAll('nav a'));
+        const current = links.find(a => a.hash === location.hash) || links[0];
+        document.getElementById('pageTitle').textContent = current.textContent;
+        links.forEach(a => a.setAttribute('aria-current', a === current ? 'page' : 'false'));
+        document.querySelectorAll('[data-section]').forEach(section => {
+            section.hidden = '#' + section.dataset.section !== current.hash;
+        });
+    }
+    window.addEventListener('hashchange', navigate);
+    navigate();
+
+    function shiftRow(title, detail, action, callback) {
+        const row = document.createElement('div');
+        row.className = 'shift-row';
+        const text = document.createElement('div');
+        const name = document.createElement('strong');
+        name.textContent = title;
+        const description = document.createElement('small');
+        description.textContent = detail;
+        text.append(name, description);
+        row.append(text);
+        if (callback) {
+            const button = document.createElement('button');
+            button.textContent = action;
+            button.onclick = callback;
+            row.append(button);
+        }
+        return row;
+    }
+
+    function goToControl(section, id, value) {
+        location.hash = section;
+        const input = document.getElementById(id);
+        input.value = value;
+        input.dispatchEvent(new Event('change'));
+        requestAnimationFrame(() => input.focus());
+    }
+
+    function renderShift(data) {
+        document.getElementById('shiftDate').textContent = new Intl.DateTimeFormat('ru', {
+            timeZone:'Europe/Minsk', day:'numeric', month:'long', weekday:'long'
+        }).format(new Date());
+        const runs = document.getElementById('runningList');
+        const tasks = document.getElementById('taskList');
+        const board = document.getElementById('fleetBoard');
+        for (const list of [runs,tasks,board]) list.replaceChildren();
+        const active = data.trips.filter(t => !t.endTime);
+        for (const trip of active) {
+            const order = orders.find(o => o.tripId === trip.id);
+            runs.append(shiftRow(order ? order.origin + ' → ' + order.destination : 'Служебный рейс № ' + trip.id,
+                trip.driver.fullName + ' · ' + vehicleLabel(trip.vehicle), 'К рейсу',
+                () => goToControl('dispatch','finishTripSelect',trip.id)));
+        }
+        for (const order of orders.filter(o => ['OPEN','AWAITING_CONFIRMATION','INTERRUPTED'].includes(o.status))) {
+            const detail = order.origin + ' → ' + order.destination + ' · ' + order.due.slice(0,16).replace('T',' ');
+            tasks.append(shiftRow('№ ' + order.id + ' · ' + orderStates[order.status], detail,
+                order.status === 'OPEN' ? 'Назначить' : 'Открыть', () => {
+                    if (order.status === 'OPEN') goToControl('dispatch','shipmentSelect',order.id);
+                    else {
+                        goToControl('orders','orderSearch',order.id);
+                        renderOrders();
+                    }
+                }));
+        }
+        for (const vehicle of vehicles) {
+            const onService = vehicle.status === 'UNDER_MAINTENANCE';
+            if (onService || vehicle.status === 'NEEDS_MAINTENANCE') tasks.append(shiftRow(onService ? 'На ТО с ' + vehicle.maintenanceStartedAt.replace('T', ' ') : 'Требуется ТО', vehicleLabel(vehicle),onService ? 'К подтверждению' : 'К работам', () => {
+                goToControl('dispatch','maintAction',onService ? 'CONFIRM_SERVICE' : 'BASE_SERVICE');
+                goToControl('dispatch','maintVehicle',vehicle.id);
+            }));
+            const trip = active.find(t => t.vehicle.id === vehicle.id);
+            board.append(shiftRow(vehicleLabel(vehicle), statusLabels[vehicle.status] + (trip ? ' · ' + trip.driver.fullName : '')));
+        }
+        if (!runs.childElementCount) runs.append(shiftRow('На линии пока нет машин','Открытые заявки можно назначить на свободный транспорт.'));
+        if (!tasks.childElementCount) tasks.append(shiftRow('Очередь пуста','Здесь появятся заявки к обработке и машины на ТО.'));
+        if (!board.childElementCount) board.append(shiftRow('Автопарк пуст','Добавьте транспорт в разделе «Транспорт и водители».'));
+    }
+
+    function updateEligibleDrivers() {
+        const vehicle = vehicles.find(v => String(v.id) === document.getElementById('startVehicle').value);
+        fillSelect('startDriver', drivers.filter(d => !d.busy && !d.currentAbsence && vehicle && d.categories.includes(vehicle.category)),
+            d => d.fullName, 'Нет доступных водителей нужной категории');
+    }
+
+    function renderOrders() {
+        const query = document.getElementById('orderSearch').value.trim().toLowerCase();
+        const matches = orders.filter(o => [o.id,o.customer,o.origin,o.destination,o.cargo].join(' ').toLowerCase().includes(query));
+        const container = document.getElementById('orderList');
+        container.replaceChildren();
+        if (!matches.length) container.textContent = query ? 'Совпадений нет' : 'Заявок пока нет';
+        for (const order of matches) {
+            const row = document.createElement('article');
+            const overdue = ['OPEN','IN_TRANSIT'].includes(order.status) && order.due.slice(0,16) < localNow();
+            row.innerHTML = '<small>№ ' + order.id + ' · ' + orderStates[order.status] + (overdue ? ' · Срок истёк' : '') + '</small><h3>' +
+                escapeHtml(order.origin) + ' → ' + escapeHtml(order.destination) + '</h3><p>' + escapeHtml(order.customer) + ' · ' +
+                escapeHtml(order.cargo) + '</p><p>Доставка до ' + order.due.replace('T',' ') + (order.tripId ? ' · Рейс № ' + order.tripId : '') + '</p>';
+            if (order.status === 'OPEN') {
+                const dispatch = document.createElement('button');
+                dispatch.textContent = 'Назначить рейс';
+                dispatch.onclick = () => { document.getElementById('shipmentSelect').value = order.id; location.hash = 'dispatch'; };
+                const cancel = document.createElement('button');
+                cancel.textContent = 'Отменить';
+                cancel.className = 'secondary';
+                cancel.onclick = () => {
+                    if (confirm('Отменить заявку № ' + order.id + '?'))
+                        submitOperation('/api/shipments/' + order.id + '/cancel', {}, 'Заявка отменена');
+                };
+                row.append(dispatch, cancel);
+            }
+            if (order.status === 'AWAITING_CONFIRMATION') {
+                const confirmDelivery = document.createElement('button');
+                confirmDelivery.textContent = 'Подтвердить доставку';
+                confirmDelivery.onclick = () => submitOperation('/api/shipments/' + order.id + '/delivery', {}, 'Доставка подтверждена');
+                row.append(confirmDelivery);
+            }
+            container.append(row);
+        }
+    }
+
+    document.getElementById('orderForm').onsubmit = async event => {
+        event.preventDefault();
+        const form = event.target;
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+            if (await submitOperation('/api/shipments', Object.fromEntries(new FormData(form)), 'Заявка создана')) form.reset();
+        } finally { button.disabled = false; }
+    };
+    const categoryLabels = {MOTORCYCLE:'Мотоцикл', CAR:'Легковой', TRUCK:'Грузовой', BUS:'Автобус'};
     const statusLabels = {
-        AVAILABLE: 'Свободен (AVAILABLE)',
-        IN_USE: 'В рейсе (IN_USE)',
-        NEEDS_MAINTENANCE: 'Требует ТО (NEEDS_MAINTENANCE)'
+        AVAILABLE: 'Готов к выезду',
+        IN_USE: 'В рейсе',
+        NEEDS_MAINTENANCE: 'Требует ТО',
+        UNDER_MAINTENANCE: 'На ТО',
+        WRITTEN_OFF: 'Списан'
     };
 
     function showAlert(msg, isError = false) {
@@ -357,70 +587,152 @@
         setTimeout(() => { box.style.display = 'none'; }, 6000);
     }
 
+    const absenceLabels = { VACATION: 'В отпуске', REST: 'На отдыхе' };
+    let vehicles = [];
+
+    function escapeHtml(value) {
+        const node = document.createElement('span');
+        node.textContent = value;
+        return node.innerHTML;
+    }
+
+    function fillSelect(id, items, label, emptyLabel) {
+        const select = document.getElementById(id);
+        const previous = select.value;
+        select.replaceChildren(...items.map(item => new Option(label(item), item.id)));
+        if (!items.length) select.add(new Option(emptyLabel, ''));
+        if (items.some(item => String(item.id) === previous)) select.value = previous;
+    }
+
+    function vehicleLabel(vehicle) {
+        return vehicle.model + ' (' + vehicle.licensePlate + ')';
+    }
+
+    function updateMaintenanceVehicles() {
+        const action = document.getElementById('maintAction').value;
+        const eligibleStatus = {BASE_SERVICE:'NEEDS_MAINTENANCE', CONFIRM_SERVICE:'UNDER_MAINTENANCE'}[action] || 'IN_USE';
+        document.getElementById('workButton').textContent = {BASE_SERVICE:'Поставить на ТО', CONFIRM_SERVICE:'Подтвердить прохождение ТО'}[action] || 'Внести в список работ';
+        fillSelect('maintVehicle', vehicles.filter(v => v.status === eligibleStatus), vehicleLabel,
+            'Нет автомобилей для выбранного действия');
+    }
+
+    function updateAbsenceInput() {
+        document.getElementById('absenceUntil').disabled =
+            document.getElementById('absenceStatus').value === 'AVAILABLE';
+    }
+
+    const fleetClock = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Europe/Minsk', dateStyle: 'short', timeStyle: 'short'
+    });
+
+    function localNow() {
+        return fleetClock.format(new Date()).replace(' ', 'T');
+    }
+
+    async function submitOperation(path, payload, success) {
+        try {
+            const response = await fetch(path, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await response.json();
+            if (!response.ok) return showAlert(data.error || 'Не удалось сохранить изменения', true);
+            showAlert(success);
+            await loadDashboard();
+            return data;
+        } catch {
+            showAlert('Не удалось связаться с сервером', true);
+        }
+    }
+
+    async function saveDriverAvailability() {
+        const id = document.getElementById('absenceDriver').value;
+        const status = document.getElementById('absenceStatus').value;
+        const until = document.getElementById('absenceUntil').value;
+        if (!id) return showAlert('Выберите водителя вне рейса', true);
+        if (status !== 'AVAILABLE' && !until) return showAlert('Укажите время окончания', true);
+        await submitOperation('/api/drivers/' + id + '/availability', { status, until }, 'Статус водителя сохранён');
+    }
+
+    async function submitWriteOff() {
+        const id = document.getElementById('writeOffVehicle').value;
+        const reason = document.getElementById('writeOffReason').value.trim();
+        const time = document.getElementById('writeOffTime').value || localNow();
+        if (!id || !reason) return showAlert('Выберите автомобиль и укажите причину списания', true);
+        if (!window.confirm('Подтвердить списание выбранного автомобиля?')) return;
+        const result = await submitOperation('/api/vehicles/' + id + '/write-off', { reason, time }, 'Автомобиль списан');
+        if (result) document.getElementById('writeOffReason').value = '';
+    }
+
     async function loadDashboard() {
         const res = await fetch('/api/dashboard');
+        if (!res.ok) throw new Error('Панель недоступна');
         const data = await res.json();
 
         // Автомобили
         const vBody = document.getElementById('vehiclesTable');
-        const startVehicle = document.getElementById('startVehicle');
-        const maintVehicle = document.getElementById('maintVehicle');
+        orders = data.shipments.sort((a,b) => a.due.localeCompare(b.due) || a.id-b.id);
+        drivers = data.drivers;
+        const pending = orders.filter(o => o.status === 'OPEN');
+        fillSelect('shipmentSelect', [{id:'', customer:'Служебный рейс'}, ...pending],
+            o => o.id ? '№ ' + o.id + ' · ' + o.origin + ' → ' + o.destination : o.customer, '');
+        renderOrders();
+        vehicles = data.vehicles;
+        renderShift(data);
+        document.getElementById('openCount').textContent = pending.length;
+        for (const [id,status] of [['activeCount','IN_USE'],['readyCount','AVAILABLE'],['serviceCount','NEEDS_MAINTENANCE']]) {
+            document.getElementById(id).textContent = vehicles.filter(v => v.status === status).length;
+        }
         vBody.innerHTML = '';
-        startVehicle.innerHTML = '';
-        maintVehicle.innerHTML = '';
+        fillSelect('startVehicle', vehicles.filter(v => v.status === 'AVAILABLE'),
+            v => vehicleLabel(v) + ' — ' + categoryLabels[v.category], 'Нет доступных автомобилей');
+        fillSelect('writeOffVehicle', vehicles.filter(v => v.status !== 'WRITTEN_OFF'),
+            v => vehicleLabel(v) + ' — ' + statusLabels[v.status], 'Нет автомобилей для списания');
+        updateMaintenanceVehicles();
 
         data.vehicles.forEach(v => {
             vBody.innerHTML += `<tr>
                 <td>#${v.id}</td>
-                <td><b>${v.licensePlate}</b></td>
-                <td>${v.model}</td>
-                <td><span class="cat-badge">${v.category}</span></td>
+                <td><b>${escapeHtml(v.licensePlate)}</b></td>
+                <td>${escapeHtml(v.model)}</td>
+                <td><span class="cat-badge">${categoryLabels[v.category]}</span></td>
                 <td><span class="badge st-${v.status}">${statusLabels[v.status] || v.status}</span></td>
             </tr>`;
-            startVehicle.innerHTML += `<option value="${v.id}">${v.model} (${v.licensePlate}) — [${v.category}] — ${v.status}</option>`;
-            maintVehicle.innerHTML += `<option value="${v.id}" ${v.status === 'NEEDS_MAINTENANCE' ? 'selected' : ''}>${v.model} (${v.licensePlate}) — ${v.status}</option>`;
         });
 
         // Водители
         const dBody = document.getElementById('driversTable');
-        const startDriver = document.getElementById('startDriver');
         dBody.innerHTML = '';
-        startDriver.innerHTML = '';
+        updateEligibleDrivers();
+        fillSelect('absenceDriver', data.drivers.filter(d => !d.busy), d => d.fullName, 'Нет водителей вне рейса');
 
         data.drivers.forEach(d => {
-            const cats = d.categories.map(c => `<span class="cat-badge">${c}</span>`).join('');
+            const cats = d.categories.map(c => `<span class="cat-badge">${categoryLabels[c]}</span>`).join('');
             dBody.innerHTML += `<tr>
                 <td>#${d.id}</td>
-                <td><b>${d.fullName}</b></td>
+                <td><b>${escapeHtml(d.fullName)}</b></td>
                 <td>${cats}</td>
-                <td>${d.busy ? '<span class="badge st-IN_USE">В рейсе</span>' : '<span class="badge st-AVAILABLE">Свободен</span>'}</td>
+                <td>${d.busy ? '<span class="badge st-IN_USE">В рейсе</span>' : d.currentAbsence ? absenceLabels[d.currentAbsence] + ' до ' + d.unavailableUntil.replace('T', ' ') : '<span class="badge st-AVAILABLE">Свободен</span>'}</td>
             </tr>`;
-            startDriver.innerHTML += `<option value="${d.id}">${d.fullName} (${d.categories.join(', ')})</option>`;
         });
 
         // Рейсы
         const tBody = document.getElementById('tripsTable');
-        const finishSelect = document.getElementById('finishTripSelect');
         tBody.innerHTML = '';
-        finishSelect.innerHTML = '';
+        fillSelect('finishTripSelect', data.trips.filter(t => !t.endTime),
+            t => 'Рейс #' + t.id + ': ' + t.driver.fullName + ' на ' + t.vehicle.model, 'Нет активных рейсов');
 
         data.trips.forEach(t => {
-            const active = !t.endTime;
             tBody.innerHTML += `<tr>
                 <td>#${t.id}</td>
-                <td>${t.driver.fullName}</td>
-                <td>${t.vehicle.model} (${t.vehicle.licensePlate})</td>
+                <td>${escapeHtml(t.driver.fullName)}</td>
+                <td>${escapeHtml(t.vehicle.model)} (${escapeHtml(t.vehicle.licensePlate)})</td>
                 <td>${t.startTime.replace('T', ' ')}</td>
-                <td>${t.endTime ? t.endTime.replace('T', ' ') : '<span class="badge st-IN_USE">В пути...</span>'}</td>
+                <td>${t.endTime ? t.endTime.replace('T', ' ') + (t.endReason ? '<br>' + escapeHtml(t.endReason) : '') : '<span class="badge st-IN_USE">В пути...</span>'}</td>
                 <td><b>${t.durationHours} ч.</b></td>
             </tr>`;
-            if (active) {
-                finishSelect.innerHTML += `<option value="${t.id}">Рейс #${t.id}: ${t.driver.fullName} на ${t.vehicle.model}</option>`;
-            }
         });
-        if (!finishSelect.innerHTML) {
-            finishSelect.innerHTML = `<option value="">Нет активных рейсов</option>`;
-        }
 
         // Журнал ТО
         const mBody = document.getElementById('maintTable');
@@ -428,9 +740,9 @@
         data.maintenances.forEach(m => {
             mBody.innerHTML += `<tr>
                 <td>#${m.id}</td>
-                <td>${m.vehicle.model} (${m.vehicle.licensePlate})</td>
+                <td>${escapeHtml(m.vehicle.model)} (${escapeHtml(m.vehicle.licensePlate)})</td>
                 <td>${m.timestamp.replace('T', ' ')}</td>
-                <td>${m.description}</td>
+                <td>${escapeHtml(m.description)}</td>
             </tr>`;
         });
 
@@ -438,24 +750,28 @@
         const drBody = document.getElementById('driverReportTable');
         drBody.innerHTML = '';
         Object.entries(data.driverHoursReport).forEach(([k, v]) => {
-            drBody.innerHTML += `<tr><td>${k}</td><td><b>${v} ч.</b></td></tr>`;
+            drBody.innerHTML += `<tr><td>${escapeHtml(k)}</td><td><b>${v} ч.</b></td></tr>`;
         });
 
         const vrBody = document.getElementById('vehicleReportTable');
         vrBody.innerHTML = '';
         Object.entries(data.vehicleUsageReport).forEach(([k, v]) => {
-            vrBody.innerHTML += `<tr><td>${k}</td><td><b>${v} рейс(ов)</b></td></tr>`;
+            vrBody.innerHTML += `<tr><td>${escapeHtml(k)}</td><td><b>${v} рейс(ов)</b></td></tr>`;
         });
     }
 
     async function startTrip() {
+        if (!document.getElementById('startDriver').value || !document.getElementById('startVehicle').value) {
+            return showAlert('Выберите доступных водителя и автомобиль', true);
+        }
         const res = await fetch('/api/trips/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+                shipmentId: document.getElementById("shipmentSelect").value,
                 driverId: document.getElementById('startDriver').value,
                 vehicleId: document.getElementById('startVehicle').value,
-                startTime: document.getElementById('startTime').value
+                startTime: document.getElementById('startTime').value || localNow()
             })
         });
         const data = await res.json();
@@ -471,33 +787,30 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                endTime: document.getElementById('finishTime').value
+                endTime: document.getElementById('finishTime').value || localNow()
             })
         });
         const data = await res.json();
         if (!res.ok) return showAlert('Ошибка: ' + data.error, true);
-        showAlert('Рейс завершен! Статус автомобиля изменен на NEEDS_MAINTENANCE (Требует ТО).');
+        showAlert('Рейс закрыт. Перед следующим выездом машине требуется ТО.');
         loadDashboard();
     }
 
     async function performMaintenance() {
-        const res = await fetch('/api/maintenance', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                vehicleId: document.getElementById('maintVehicle').value,
-                description: document.getElementById('maintDesc').value,
-                time: document.getElementById('maintTime').value
-            })
-        });
-        const data = await res.json();
-        if (!res.ok) return showAlert('Ошибка бизнес-правила: ' + data.error, true);
-        if (data.description && data.description.startsWith('[В рейсе]')) {
-            showAlert('Путевая работа / дозаправка успешно внесена в журнал! Рейс продолжается (статус IN_USE).');
-        } else {
-            showAlert('Техническое обслуживание пройдено! Автомобиль снова доступен (AVAILABLE).');
-        }
-        loadDashboard();
+        const action = document.getElementById('maintAction').value;
+        const vehicleId = document.getElementById('maintVehicle').value;
+        const description = document.getElementById('maintDesc').value.trim();
+        const time = document.getElementById('maintTime').value || localNow();
+        if (!vehicleId || !description) return showAlert('Выберите автомобиль и опишите работы', true);
+        const messages = {
+            REFUEL: 'Дозаправка записана. Рейс продолжается.',
+            ROADSIDE_REPAIR: 'Ремонт записан. Рейс продолжается.',
+            BREAKDOWN: 'Поломка записана. Рейс прерван, автомобиль требует ТО.',
+            BASE_SERVICE: 'Автомобиль поставлен на ТО.',
+            CONFIRM_SERVICE: 'Прохождение ТО подтверждено. Автомобиль готов к выезду.'
+        };
+        const result = await submitOperation('/api/maintenance', { action, vehicleId, description, time }, messages[action]);
+        if (result) document.getElementById('maintDesc').value = '';
     }
 
     async function addDriver() {
@@ -535,7 +848,12 @@
         loadDashboard();
     }
 
-    loadDashboard();
+    function refreshDashboard() {
+        loadDashboard().catch(() => showAlert('Не удалось загрузить панель', true));
+    }
+
+    window.addEventListener('focus', refreshDashboard);
+    refreshDashboard();
 </script>
 </body>
 </html>

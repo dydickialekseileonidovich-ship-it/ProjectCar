@@ -23,7 +23,7 @@ public class MaintenanceRecord {
     private LocalDateTime timestamp;
 
     // Описание выполненных работ (например, "Мойка и заправка")
-    @Column(nullable = false)
+    @Column(nullable = false, length = 1100)
     private String description;
 
     public MaintenanceRecord() {}

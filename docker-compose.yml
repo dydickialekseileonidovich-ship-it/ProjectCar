@@ -1,7 +1,23 @@
 services:
   fleet-app:
     build: .
-    image: fleet-management:latest
-    container_name: fleet-management
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+    volumes:
+      - fleet-data:/app/data
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - fleet-app
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${FLEET_PORT:-8080}:80"
+    environment:
+      FLEET_PASSWORD_HASH: ${FLEET_PASSWORD_HASH:?Set the dispatcher password hash in .env}
+      NO_PROXY: fleet-app,localhost,127.0.0.1
+      no_proxy: fleet-app,localhost,127.0.0.1
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+volumes:
+  fleet-data:

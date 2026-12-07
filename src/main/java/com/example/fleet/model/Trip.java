@@ -30,6 +30,9 @@ public class Trip {
     // Дата и время завершения рейса (пока рейс не завершен, значение равно null)
     private LocalDateTime endTime;
 
+    @Column(length = 1000)
+    private String endReason;
+
     public Trip() {}
 
     public Trip(Driver driver, Vehicle vehicle, LocalDateTime startTime) {
@@ -51,5 +54,7 @@ public class Trip {
     public Vehicle getVehicle() { return vehicle; }
     public LocalDateTime getStartTime() { return startTime; }
     public LocalDateTime getEndTime() { return endTime; }
+    public String getEndReason() { return endReason; }
+    public void setEndReason(String endReason) { this.endReason = endReason; }
     public void setEndTime(LocalDateTime endTime) { this.endTime = endTime; }
 }

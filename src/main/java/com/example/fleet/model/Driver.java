@@ -1,6 +1,8 @@
 package com.example.fleet.model;
 
 import jakarta.persistence.*;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -10,6 +12,7 @@ import java.util.Set;
 @Entity
 @Table(name = "drivers")
 public class Driver {
+    public static final ZoneId FLEET_ZONE = ZoneId.of("Europe/Minsk");
     // Первичный ключ (ID), генерируется базой данных автоматически (Auto-Increment)
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -21,6 +24,13 @@ public class Driver {
 
     // Флаг занятости: true — водитель сейчас в рейсе (не может взять вторую машину одновременно)
     private boolean busy = false;
+
+    @Version
+    private long version;
+
+    @Enumerated(EnumType.STRING)
+    private DriverAbsence absence;
+    private LocalDateTime unavailableUntil;
 
     // Набор открытых категорий прав у водителя (связь 1-ко-многим через отдельную таблицу driver_categories).
     // FetchType.EAGER загружает категории сразу вместе с водителем.
@@ -41,5 +51,17 @@ public class Driver {
     public String getFullName() { return fullName; }
     public boolean isBusy() { return busy; }
     public void setBusy(boolean busy) { this.busy = busy; }
+    public DriverAbsence getAbsence() { return absence; }
+    public LocalDateTime getUnavailableUntil() { return unavailableUntil; }
+
+    public DriverAbsence getCurrentAbsence() {
+        return unavailableUntil != null && LocalDateTime.now(FLEET_ZONE).isBefore(unavailableUntil) ? absence : null;
+    }
+
+    public void setAbsence(DriverAbsence absence, LocalDateTime until) {
+        this.absence = absence;
+        this.unavailableUntil = until;
+    }
+
     public Set<VehicleCategory> getCategories() { return categories; }
 }

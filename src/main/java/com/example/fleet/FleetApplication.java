@@ -25,45 +25,31 @@ public class FleetApplication {
      * Демонстрационный сценарий (выполняется автоматически сразу после старта приложения).
      * Показывает полный жизненный цикл работы автопарка и выводит отчеты в консоль.
      */
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "fleet.demo", havingValue = "true")
     @Bean
     public CommandLineRunner demo(DriverRepository driverRepo,
                                   VehicleRepository vehicleRepo,
+                                  ShipmentRepository shipments,
+                                  org.springframework.transaction.support.TransactionTemplate transactions,
                                   FleetService fleetService) {
-        return args -> {
-            System.out.println("=== ЗАПУСК ДЕМОНСТРАЦИИ АВТОПАРКА ===");
+        return args -> transactions.executeWithoutResult(transaction -> {
+            if (driverRepo.count() > 0 || vehicleRepo.count() > 0 || shipments.count() > 0) return;
+            LocalDateTime now = LocalDateTime.now(Driver.FLEET_ZONE).withSecond(0).withNano(0);
+            Driver driver = driverRepo.save(new Driver("Андрей Ковалёв", Set.of(VehicleCategory.TRUCK)));
+            Driver relief = driverRepo.save(new Driver("Ольга Миронова", Set.of(VehicleCategory.TRUCK)));
+            driverRepo.save(new Driver("Сергей Новик", Set.of(VehicleCategory.TRUCK, VehicleCategory.CAR)));
+            Vehicle tractor = vehicleRepo.save(new Vehicle("АВ 4821-7", "МАЗ 5440", VehicleCategory.TRUCK));
+            Vehicle van = vehicleRepo.save(new Vehicle("АМ 7310-7", "MAN TGL", VehicleCategory.TRUCK));
+            vehicleRepo.save(new Vehicle("АС 2064-7", "Volvo FH", VehicleCategory.TRUCK));
 
-            // Регистрируем водителей с их открытыми категориями прав
-            Driver d1 = driverRepo.save(new Driver("Иван Петров", Set.of(VehicleCategory.CAR, VehicleCategory.TRUCK)));
-            Driver d2 = driverRepo.save(new Driver("Анна Сидорова", Set.of(VehicleCategory.BUS)));
-
-            // Регистрируем автомобили в автопарке (изначально в статусе AVAILABLE)
-            Vehicle v1 = vehicleRepo.save(new Vehicle("A111AA", "Volvo FH16", VehicleCategory.TRUCK));
-            Vehicle v2 = vehicleRepo.save(new Vehicle("B222BB", "Toyota Camry", VehicleCategory.CAR));
-
-            // 1. Начинаем ночной рейс в понедельник в 02:00 (выезд разрешен круглосуточно 24/7)
-            LocalDateTime start1 = LocalDateTime.of(2026, 11, 16, 2, 0);
-            Trip trip1 = fleetService.startTrip(d1.getId(), v1.getId(), start1);
-            System.out.println("Рейс начат: " + d1.getFullName() + " на " + v1.getModel());
-
-            // 2. Завершаем рейс через 6 часов (в 08:00). Машина переходит в статус NEEDS_MAINTENANCE
-            fleetService.finishTrip(trip1.getId(), start1.plusHours(6));
-            System.out.println("Рейс завершен. Статус авто: ТРЕБУЕТ ОБСЛУЖИВАНИЯ");
-
-            // 3. Проводим обслуживание в будний день (понедельник) в 10:00 (входит в окно 08:00–17:00)
-            fleetService.performMaintenance(v1.getId(), "Мойка и заправка", LocalDateTime.of(2026, 11, 16, 10, 0));
-            System.out.println("Обслуживание пройдено. Авто снова доступно!");
-
-            // 4. Водитель совершает второй рейс (4 часа) на легковом автомобиле Toyota Camry
-            LocalDateTime start2 = LocalDateTime.of(2026, 11, 16, 12, 0);
-            Trip trip2 = fleetService.startTrip(d1.getId(), v2.getId(), start2);
-            fleetService.finishTrip(trip2.getId(), start2.plusHours(4));
-
-            // 5. Выводим итоговые аналитические отчеты
-            System.out.println("\n--- ОТЧЕТ ПО РАБОЧЕМУ ВРЕМЕНИ ВОДИТЕЛЕЙ (ЧАСЫ) ---");
-            fleetService.getDriverWorkHoursReport().forEach((k, v) -> System.out.println(k + ": " + v + " ч."));
-
-            System.out.println("\n--- ОТЧЕТ ПО ИСПОЛЬЗОВАНИЮ АВТОМОБИЛЕЙ (ПОЕЗДКИ) ---");
-            fleetService.getVehicleUsageReport().forEach((k, v) -> System.out.println(k + ": " + v + " рейс(ов)"));
-        };
+            Trip previous = fleetService.startTrip(relief.getId(), van.getId(), now.minusHours(6));
+            fleetService.finishTrip(previous.getId(), now.minusHours(2));
+            fleetService.setDriverAbsence(relief.getId(), DriverAbsence.REST, now.plusHours(6));
+            Trip active = fleetService.startTrip(driver.getId(), tractor.getId(), now.minusHours(1));
+            Shipment shipment = new Shipment("Склад Восточный", "Минск", "Брест", "Паллеты с упаковкой", now.plusHours(4));
+            shipment.dispatch(active);
+            shipments.save(shipment);
+            shipments.save(new Shipment("Торговый дом Запад", "Минск", "Гродно", "Стеллажи", now.plusHours(8)));
+        });
     }
 }

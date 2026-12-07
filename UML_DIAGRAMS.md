@@ -1,217 +1,123 @@
-# UML и ER диаграммы проекта «Автопарк» (Вариант 4)
+# Автолиния — модель диспетчерской
 
-В этом документе собраны все диаграммы архитектуры, базы данных и бизнес-процессов системы.
-
----
-
-## 1. Диаграмма классов (UML Class Diagram)
-Отражает структуру Java-классов пакета `model` и `service`, их поля, методы и связи между ними.
+## Основные классы
 
 ```mermaid
 classDiagram
-    direction TB
-
-    class VehicleCategory {
-        <<enumeration>>
-        MOTORCYCLE
-        CAR
-        TRUCK
-        BUS
-    }
-
-    class VehicleStatus {
-        <<enumeration>>
-        AVAILABLE
-        IN_USE
-        NEEDS_MAINTENANCE
-    }
-
+    FleetController --> FleetService
+    FleetController --> Shipment
+    FleetService --> Trip
+    FleetService --> MaintenanceRecord
+    Trip --> Driver
+    Trip --> Vehicle
+    MaintenanceRecord --> Vehicle
+    Shipment --> Trip
     class Driver {
-        -Long id
-        -String fullName
-        -Set~VehicleCategory~ categories
-        -boolean busy
-        +getId() Long
-        +getFullName() String
-        +isBusy() boolean
-        +setBusy(boolean) void
-        +getCategories() Set~VehicleCategory~
+        boolean busy
+        DriverAbsence absence
+        LocalDateTime unavailableUntil
+        getCurrentAbsence()
     }
-
     class Vehicle {
-        -Long id
-        -String licensePlate
-        -String model
-        -VehicleCategory category
-        -VehicleStatus status
-        +getId() Long
-        +getLicensePlate() String
-        +getModel() String
-        +getCategory() VehicleCategory
-        +getStatus() VehicleStatus
-        +setStatus(VehicleStatus) void
+        VehicleCategory category
+        LocalDateTime maintenanceStartedAt
+        getStatus()
     }
-
     class Trip {
-        -Long id
-        -Driver driver
-        -Vehicle vehicle
-        -LocalDateTime startTime
-        -LocalDateTime endTime
-        +getDurationHours() long
+        LocalDateTime startTime
+        LocalDateTime endTime
+        String endReason
     }
-
-    class MaintenanceRecord {
-        -Long id
-        -Vehicle vehicle
-        -LocalDateTime timestamp
-        -String description
+    class Shipment {
+        String customer
+        String origin
+        String destination
+        String cargo
+        LocalDateTime due
+        dispatch()
+        cancel()
+        confirmDelivery()
     }
-
-    class FleetService {
-        +startTrip(Long driverId, Long vehicleId, LocalDateTime start) Trip
-        +finishTrip(Long tripId, LocalDateTime end) Trip
-        +performMaintenance(Long vehicleId, String desc, LocalDateTime time) MaintenanceRecord
-        +getDriverWorkHoursReport() Map~String, Long~
-        +getVehicleUsageReport() Map~String, Long~
-    }
-
-    Driver "1" --> "*" VehicleCategory : открытые категории
-    Vehicle "*" --> "1" VehicleCategory : требует категорию
-    Vehicle "*" --> "1" VehicleStatus : имеет статус
-    Trip "*" --> "1" Driver : выполняет водитель
-    Trip "*" --> "1" Vehicle : используется авто
-    MaintenanceRecord "*" --> "1" Vehicle : обслуживает авто
-    FleetService ..> Trip : управляет
-    FleetService ..> MaintenanceRecord : регистрирует ТО
 ```
 
----
+## Связи в базе данных
 
-## 2. ER-диаграмма базы данных (Entity-Relationship Diagram)
-Показывает структуру таблиц в реляционной БД **H2**, первичные (`PK`) и внешние (`FK`) ключи, которые автоматически создаёт Hibernate.
+Рейсу нужны один водитель и одна машина. Привязка заявки к рейсу необязательна для обеих сторон. Служебный рейс обходится без заявки.
 
 ```mermaid
 erDiagram
-    DRIVERS {
-        bigint id PK "Первичный ключ"
-        varchar full_name "ФИО водителя"
-        boolean busy "Занят ли в рейсе"
-    }
-
-    DRIVER_CATEGORIES {
-        bigint driver_id FK "Ссылка на водителя"
-        varchar categories "MOTORCYCLE | CAR | TRUCK | BUS"
-    }
-
-    VEHICLES {
-        bigint id PK "Первичный ключ"
-        varchar license_plate UK "Госномер (уникальный)"
-        varchar model "Марка и модель"
-        varchar category "Требуемая категория ТС"
-        varchar status "AVAILABLE | IN_USE | NEEDS_MAINTENANCE"
-    }
-
-    TRIPS {
-        bigint id PK "Первичный ключ"
-        bigint driver_id FK "Водитель"
-        bigint vehicle_id FK "Автомобиль"
-        timestamp start_time "Время выезда"
-        timestamp end_time "Время возврата"
-    }
-
-    MAINTENANCE_RECORDS {
-        bigint id PK "Первичный ключ"
-        bigint vehicle_id FK "Обслуженный автомобиль"
-        timestamp timestamp "Дата и время ТО (будни 08:00-17:00)"
-        varchar description "Описание работ"
-    }
-
-    DRIVERS ||--o{ DRIVER_CATEGORIES : "имеет категории"
-    DRIVERS ||--o{ TRIPS : "совершает"
-    VEHICLES ||--o{ TRIPS : "участвует в"
-    VEHICLES ||--o{ MAINTENANCE_RECORDS : "проходит ТО"
+    DRIVERS ||--o{ DRIVER_CATEGORIES : categories
+    DRIVERS ||--o{ TRIPS : drives
+    VEHICLES ||--o{ TRIPS : assigned
+    VEHICLES ||--o{ MAINTENANCE_RECORDS : history
+    TRIPS |o--o| SHIPMENT : fulfills
 ```
 
----
+## Состояния автомобиля
 
-## 3. Диаграмма состояний автомобиля (UML State Diagram)
-Описывает жизненный цикл каждого автомобиля в автопарке и условия переходов между статусами.
+API показывает «На ТО», когда у ожидающей обслуживания машины записано время начала работ. Постановка и подтверждение создают отдельные записи журнала.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> AVAILABLE : Регистрация нового авто в парке
-
-    AVAILABLE --> IN_USE : startTrip()\n[Водитель свободен И имеет нужную категорию]
-
-    IN_USE --> IN_USE : performMaintenance()\n[Дозаправка / путевые работы в рейсе 24/7]
-
-    IN_USE --> NEEDS_MAINTENANCE : finishTrip()\n[Рейс завершен, водитель освобожден]
-
-    NEEDS_MAINTENANCE --> AVAILABLE : performMaintenance()\n[Только ПН-ПТ с 08:00 до 17:00]
+    [*] --> AVAILABLE
+    AVAILABLE --> IN_USE : Выпуск
+    IN_USE --> IN_USE : Дозаправка или ремонт в пути
+    IN_USE --> NEEDS_MAINTENANCE : Возврат или поломка
+    NEEDS_MAINTENANCE --> UNDER_MAINTENANCE : Поставить на ТО
+    UNDER_MAINTENANCE --> AVAILABLE : Подтвердить прохождение ТО
+    AVAILABLE --> WRITTEN_OFF : Списание
+    IN_USE --> WRITTEN_OFF : Списание с закрытием рейса
+    NEEDS_MAINTENANCE --> WRITTEN_OFF : Списание
+    UNDER_MAINTENANCE --> WRITTEN_OFF : Списание
+    WRITTEN_OFF --> [*]
 ```
 
----
+## Состояния заявки
 
-## 4. Диаграмма последовательности (UML Sequence Diagram)
-Показывает пошаговое взаимодействие компонентов при выезде в рейс, возврате и прохождении ТО.
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN
+    OPEN --> CANCELLED : Отмена диспетчером
+    OPEN --> IN_TRANSIT : Назначен рейс
+    IN_TRANSIT --> INTERRUPTED : Поломка с остановкой или списание
+    IN_TRANSIT --> AWAITING_CONFIRMATION : Штатный возврат
+    AWAITING_CONFIRMATION --> DELIVERED : Подтверждение доставки
+```
+
+## Штатный возврат и последующие действия
+
+Подтверждение доставки и обслуживание машины выполняются независимо.
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    actor Client as Клиент / Диспетчер
-    participant Service as FleetService
-    participant DriverRepo as DriverRepository
-    participant VehicleRepo as VehicleRepository
-    participant TripRepo as TripRepository
-    participant MaintRepo as MaintenanceRepository
-
-    Note over Client,MaintRepo: 1. Выход в рейс (круглосуточно 24/7)
-    Client->>Service: startTrip(driverId, vehicleId, startTime)
-    Service->>DriverRepo: findById(driverId)
-    Service->>VehicleRepo: findById(vehicleId)
-    Service->>Service: Проверка: !driver.isBusy(), категория прав, status == AVAILABLE
-    Service->>DriverRepo: save(driver [busy = true])
-    Service->>VehicleRepo: save(vehicle [status = IN_USE])
-    Service->>TripRepo: save(new Trip)
-    Service-->>Client: Объект Trip (рейс начат)
-
-    Note over Client,MaintRepo: 2. Возвращение из рейса
-    Client->>Service: finishTrip(tripId, endTime)
-    Service->>TripRepo: findById(tripId)
-    Service->>DriverRepo: save(driver [busy = false])
-    Service->>VehicleRepo: save(vehicle [status = NEEDS_MAINTENANCE])
-    Service->>TripRepo: save(trip [endTime])
-    Service-->>Client: Объект Trip (авто требует ТО)
-
-    Note over Client,MaintRepo: 3. Прохождение ТО (только ПН-ПТ 08:00–17:00)
-    Client->>Service: performMaintenance(vehicleId, "Мойка и заправка", time)
-    Service->>Service: Проверка дня недели (ПН-ПТ) и часа (08:00..17:00)
-    Service->>VehicleRepo: findById(vehicleId)
-    Service->>VehicleRepo: save(vehicle [status = AVAILABLE])
-    Service->>MaintRepo: save(new MaintenanceRecord)
-    Service-->>Client: Запись о ТО (авто снова свободно)
+    actor D as Диспетчер
+    participant A as API
+    D->>A: Завершить активный рейс
+    A-->>D: Водитель свободен, машина требует ТО
+    par По заявке
+        D->>A: Подтвердить доставку
+        A-->>D: Заявка доставлена
+    and По автомобилю
+        D->>A: Поставить на ТО
+        A-->>D: Машина на ТО, выпуск закрыт
+        D->>A: Указать результат и подтвердить ТО
+        A-->>D: Машина готова к выезду
+    end
 ```
 
----
-
-## 5. Блок-схема алгоритма проверки выдачи авто и ТО (Flowchart)
+## Допуск к рейсу
 
 ```mermaid
 flowchart TD
-    Start(["Запрос на выезд: startTrip()"]) --> CheckDriver{"Водитель свободен?\n(!driver.isBusy)"}
-    CheckDriver -- Нет --> Err1["Ошибка: Водитель уже в рейсе"]
-    CheckDriver -- Да --> CheckCat{"Есть нужная категория?\n(categories.contains)"}
-    CheckCat -- Нет --> Err2["Ошибка: Нет нужной категории прав"]
-    CheckCat -- Да --> CheckVeh{"Статус авто AVAILABLE?"}
-    CheckVeh -- Нет --> Err3["Ошибка: Авто в рейсе или ждет ТО"]
-    CheckVeh -- Да --> DoStart["driver.busy = true\nvehicle.status = IN_USE\nСохранение Trip в БД"]
-    DoStart --> InTripRefuel{"Нужна дозаправка\nв пути?"}
-    InTripRefuel -- Да --> SaveRefuel["performMaintenance() 24/7\nЗапись '[В рейсе] ...'\nСтатус остается IN_USE"]
-    SaveRefuel --> Finish
-    InTripRefuel -- Нет --> Finish["Завершение рейса: finishTrip()\ndriver.busy = false\nvehicle.status = NEEDS_MAINTENANCE"]
-    Finish --> MaintReq["Запрос на ТО: performMaintenance()"]
-    MaintReq --> CheckTime{"Будний день (ПН-ПТ)\nи время 08:00–17:00?"}
-    CheckTime -- Нет --> Err4["Ошибка: ТО работает только в будни 08:00–17:00"]
-    CheckTime -- Да --> DoMaint(["vehicle.status = AVAILABLE\nСохранение MaintenanceRecord"])
+    A[Выбор машины и водителя] --> B{Машина готова к выезду?}
+    B -->|Нет| X[Выпуск заблокирован]
+    B -->|Да| C{Водитель свободен и доступен?}
+    C -->|Нет| X
+    C -->|Да| D{Есть нужная категория?}
+    D -->|Нет| X
+    D -->|Да| E{Выбрана заявка?}
+    E -->|Нет| F[Начать служебный рейс]
+    E -->|Да| G{Заявка открыта?}
+    G -->|Нет| X
+    G -->|Да| H[Начать рейс по заявке]
 ```
