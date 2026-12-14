@@ -108,20 +108,26 @@ erDiagram
 
 ## Состояния автомобиля
 
-API показывает «На ТО», когда у ожидающей обслуживания машины записано время начала работ. Постановка и подтверждение создают отдельные записи журнала.
+Целевой порядок списания. После осмотра механик передаёт диспетчеру заключение с причиной списания. Диспетчер принимает окончательное решение. До решения машина недоступна для выпуска и бронирования. Без заключения механика списание запрещено. В текущем API эта проверка ещё не реализована.
 
 ```mermaid
 stateDiagram-v2
+    state "Готов к выезду" as AVAILABLE
+    state "В рейсе" as IN_USE
+    state "Требует ТО" as NEEDS_MAINTENANCE
+    state "На ТО" as UNDER_MAINTENANCE
+    state "Ожидает решения диспетчера" as WRITE_OFF_PENDING
+    state "Списан" as WRITTEN_OFF
     [*] --> AVAILABLE
     AVAILABLE --> IN_USE : Выпуск
     IN_USE --> IN_USE : Дозаправка или ремонт в пути
-    IN_USE --> NEEDS_MAINTENANCE : Возврат или поломка
-    NEEDS_MAINTENANCE --> UNDER_MAINTENANCE : Поставить на ТО
-    UNDER_MAINTENANCE --> AVAILABLE : Подтвердить прохождение ТО
-    AVAILABLE --> WRITTEN_OFF : Списание
-    IN_USE --> WRITTEN_OFF : Списание с закрытием рейса
-    NEEDS_MAINTENANCE --> WRITTEN_OFF : Списание
-    UNDER_MAINTENANCE --> WRITTEN_OFF : Списание
+    IN_USE --> NEEDS_MAINTENANCE : Возврат или прерывание рейса
+    NEEDS_MAINTENANCE --> UNDER_MAINTENANCE : Начало ТО
+    UNDER_MAINTENANCE --> AVAILABLE : ТО подтверждено
+    AVAILABLE --> NEEDS_MAINTENANCE : Направить на осмотр
+    UNDER_MAINTENANCE --> WRITE_OFF_PENDING : Механик рекомендует списание
+    WRITE_OFF_PENDING --> UNDER_MAINTENANCE : Диспетчер вернул на доработку
+    WRITE_OFF_PENDING --> WRITTEN_OFF : Диспетчер подтвердил списание
     WRITTEN_OFF --> [*]
 ```
 
@@ -135,7 +141,7 @@ stateDiagram-v2
     PLANNED --> OPEN : Отмена плана
     PLANNED --> IN_TRANSIT : Фактический выезд
     OPEN --> IN_TRANSIT : Немедленный выезд
-    IN_TRANSIT --> INTERRUPTED : Поломка с остановкой или списание
+    IN_TRANSIT --> INTERRUPTED : Досрочное прерывание рейса
     IN_TRANSIT --> AWAITING_CONFIRMATION : Штатный возврат
     AWAITING_CONFIRMATION --> DELIVERED : Подтверждение доставки
 ```

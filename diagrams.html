@@ -147,19 +147,25 @@ erDiagram
     TRIPS |o--o| SHIPMENT : fulfills
 </pre></section>
 <section class="card"><h2>Состояния автомобиля</h2>
-<p>API показывает «На ТО», когда у ожидающей обслуживания машины записано время начала работ. Постановка и подтверждение создают отдельные записи журнала.</p>
+<p>Целевой порядок списания. После осмотра механик передаёт диспетчеру заключение с причиной списания. Диспетчер принимает окончательное решение. До решения машина недоступна для выпуска и бронирования. Без заключения механика списание запрещено. В текущем API эта проверка ещё не реализована.</p>
 <pre class="mermaid">
 stateDiagram-v2
+    state &quot;Готов к выезду&quot; as AVAILABLE
+    state &quot;В рейсе&quot; as IN_USE
+    state &quot;Требует ТО&quot; as NEEDS_MAINTENANCE
+    state &quot;На ТО&quot; as UNDER_MAINTENANCE
+    state &quot;Ожидает решения диспетчера&quot; as WRITE_OFF_PENDING
+    state &quot;Списан&quot; as WRITTEN_OFF
     [*] --&gt; AVAILABLE
     AVAILABLE --&gt; IN_USE : Выпуск
     IN_USE --&gt; IN_USE : Дозаправка или ремонт в пути
-    IN_USE --&gt; NEEDS_MAINTENANCE : Возврат или поломка
-    NEEDS_MAINTENANCE --&gt; UNDER_MAINTENANCE : Поставить на ТО
-    UNDER_MAINTENANCE --&gt; AVAILABLE : Подтвердить прохождение ТО
-    AVAILABLE --&gt; WRITTEN_OFF : Списание
-    IN_USE --&gt; WRITTEN_OFF : Списание с закрытием рейса
-    NEEDS_MAINTENANCE --&gt; WRITTEN_OFF : Списание
-    UNDER_MAINTENANCE --&gt; WRITTEN_OFF : Списание
+    IN_USE --&gt; NEEDS_MAINTENANCE : Возврат или прерывание рейса
+    NEEDS_MAINTENANCE --&gt; UNDER_MAINTENANCE : Начало ТО
+    UNDER_MAINTENANCE --&gt; AVAILABLE : ТО подтверждено
+    AVAILABLE --&gt; NEEDS_MAINTENANCE : Направить на осмотр
+    UNDER_MAINTENANCE --&gt; WRITE_OFF_PENDING : Механик рекомендует списание
+    WRITE_OFF_PENDING --&gt; UNDER_MAINTENANCE : Диспетчер вернул на доработку
+    WRITE_OFF_PENDING --&gt; WRITTEN_OFF : Диспетчер подтвердил списание
     WRITTEN_OFF --&gt; [*]
 </pre></section>
 <section class="card"><h2>Состояния заявки</h2>
@@ -171,7 +177,7 @@ stateDiagram-v2
     PLANNED --&gt; OPEN : Отмена плана
     PLANNED --&gt; IN_TRANSIT : Фактический выезд
     OPEN --&gt; IN_TRANSIT : Немедленный выезд
-    IN_TRANSIT --&gt; INTERRUPTED : Поломка с остановкой или списание
+    IN_TRANSIT --&gt; INTERRUPTED : Досрочное прерывание рейса
     IN_TRANSIT --&gt; AWAITING_CONFIRMATION : Штатный возврат
     AWAITING_CONFIRMATION --&gt; DELIVERED : Подтверждение доставки
 </pre></section>
