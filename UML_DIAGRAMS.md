@@ -94,7 +94,6 @@ stateDiagram-v2
     Due --> Service : Начало работ
     Service --> Ready : ТО завершено
     Service --> Pending : Механик рекомендует списание
-    Pending --> Service : Вернуть на ТО
     Pending --> Retired : Диспетчер подтвердил списание
     Retired --> [*]
 ```
