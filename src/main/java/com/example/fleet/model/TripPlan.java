@@ -16,6 +16,10 @@ public class TripPlan {
     private LocalDateTime startTime;
     @Column(nullable = false)
     private LocalDateTime expectedEnd;
+    private Integer drivingMinutes;
+
+    public Integer getDrivingMinutes() { return drivingMinutes; }
+    public void setDrivingMinutes(Integer minutes) { drivingMinutes = minutes; }
 
     protected TripPlan() {}
 

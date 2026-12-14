@@ -18,9 +18,11 @@ public class ScheduleService {
     private final TripRepository trips;
     private final ShipmentRepository shipments;
     private final FleetService fleet;
+    private final DriverCalendar calendar;
 
     public ScheduleService(EntityManager em, TripPlanRepository plans, TripRepository trips,
-                           ShipmentRepository shipments, FleetService fleet) {
+                           ShipmentRepository shipments, FleetService fleet, DriverCalendar calendar) {
+        this.calendar = calendar;
         this.em = em;
         this.plans = plans;
         this.trips = trips;
@@ -39,6 +41,11 @@ public class ScheduleService {
         return item;
     }
 
+    private int defaultDriving(LocalDateTime start, LocalDateTime end) {
+        if (end == null) throw new IllegalArgumentException("Укажите возврат");
+        return (int) Math.min(270, ChronoUnit.MINUTES.between(start, end));
+    }
+
     private void checkWindow(Long driver, Long vehicle, LocalDateTime start, LocalDateTime end) {
         if (end != null && !end.isAfter(start))
             throw new IllegalArgumentException("Возврат должен быть позже выезда");
@@ -55,6 +62,10 @@ public class ScheduleService {
     }
 
     public TripPlan reserve(Long driverId, Long vehicleId, Long shipmentId, LocalDateTime start, LocalDateTime end) {
+        return reserve(driverId, vehicleId, shipmentId, start, end, defaultDriving(start, end));
+    }
+
+    public TripPlan reserve(Long driverId, Long vehicleId, Long shipmentId, LocalDateTime start, LocalDateTime end, Integer driving) {
         if (!start.isAfter(now()) || end == null)
             throw new IllegalArgumentException("Укажите будущий выезд и плановый возврат");
         Driver driver = lock(Driver.class, driverId);
@@ -67,19 +78,27 @@ public class ScheduleService {
         if (vehicle.getCategory() != VehicleCategory.TRUCK || !driver.getCategories().contains(vehicle.getCategory()) || vehicle.getStatus() == VehicleStatus.WRITTEN_OFF
                 || vehicle.getStatus() == VehicleStatus.AWAITING_TOW || vehicle.getStatus() == VehicleStatus.WRITE_OFF_PENDING)
             throw new IllegalStateException("Проверьте категорию водителя и статус машины");
+        calendar.checkTrip(driverId, start, end, null, null, driving);
         TripPlan plan = plans.save(new TripPlan(driver, vehicle, start, end));
+        plan.setDrivingMinutes(driving);
         if (shipmentId != null) lock(Shipment.class, shipmentId).reserve(plan);
         return plan;
     }
 
     public Trip start(Long driver, Long vehicle, Long shipment, LocalDateTime start, LocalDateTime end) {
+        return start(driver, vehicle, shipment, start, end, defaultDriving(start, end));
+    }
+
+    public Trip start(Long driver, Long vehicle, Long shipment, LocalDateTime start, LocalDateTime end, Integer driving) {
         if (start.isAfter(now())) throw new IllegalArgumentException("Для будущего выезда запланируйте рейс");
         lock(Driver.class, driver);
         lock(Vehicle.class, vehicle);
         checkWindow(driver, vehicle, start, end);
         if (end != null && !end.isAfter(now())) throw new IllegalArgumentException("Укажите будущий возврат");
+        calendar.checkTrip(driver, start, end, null, null, driving);
         Trip trip = fleet.startTrip(driver, vehicle, start);
         trip.setExpectedEnd(end);
+        trip.setDrivingMinutes(driving);
         if (shipment != null) lock(Shipment.class, shipment).dispatch(trip);
         return trip;
     }
@@ -100,8 +119,10 @@ public class ScheduleService {
         Long vehicle = plan.getVehicle().getId();
         lock(Driver.class, driver);
         lock(Vehicle.class, vehicle);
+        calendar.checkTrip(driver, time, plan.getExpectedEnd(), null, id, plan.getDrivingMinutes() == null ? defaultDriving(time, plan.getExpectedEnd()) : plan.getDrivingMinutes());
         Trip trip = fleet.startTrip(driver, vehicle, time);
         trip.setExpectedEnd(plan.getExpectedEnd());
+        trip.setDrivingMinutes(plan.getDrivingMinutes());
         shipments.findByPlan_Id(id).ifPresent(order -> {
             order.releasePlan();
             order.dispatch(trip);
@@ -119,6 +140,7 @@ public class ScheduleService {
         lock(Driver.class, driver);
         lock(Vehicle.class, vehicle);
         checkWindow(driver, vehicle, trip.getStartTime(), end);
+        calendar.checkTrip(driver, trip.getStartTime(), end, id, null, trip.getDrivingMinutes() == null ? defaultDriving(trip.getStartTime(), end) : trip.getDrivingMinutes());
         trip.setExpectedEnd(end);
         return trip;
     }

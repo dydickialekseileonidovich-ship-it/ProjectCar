@@ -211,6 +211,20 @@
         .schedule-filter{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px}
         .schedule-filter label{flex:1 1 200px;min-width:0}
         #scheduleHint{display:block;color:#546450;line-height:1.5;margin:8px 0}
+        #weekView{overflow:auto;margin:16px 0}
+        #weekView table{min-width:860px;table-layout:fixed}
+        #weekView th,#weekView td{padding:9px 5px;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+        #weekView th:first-child{width:128px}
+        #weekView button{font-size:12px;padding:5px;margin:0;background:#e8eedf;color:#274633}
+        #weekView small{display:block;font-size:12px;padding:6px;border-radius:5px;background:#eaf1f8;margin:2px 0}
+        #weekView .SHIFT{background:#e2efd2}#weekView .REST{background:#fff1cf}#weekView .VACATION{background:#eee5fc}
+        #periodForm{padding:14px;background:#f4f6ef;margin-bottom:16px;border-radius:8px}
+        #periodForm label{font-size:14px}
+        #weekdays{display:flex;flex-wrap:wrap;gap:14px}
+        #weekdays input{width:auto;margin:0}
+        .weekToolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+        .weekToolbar button,#periodForm button{width:auto;margin:0}
+        #weekTitle{margin-right:auto}
     </style>
 </head>
 <body>
@@ -254,6 +268,41 @@
             <label>Водитель<select id="scheduleDriver" onchange="renderSchedule()"></select></label>
             <label>Дата · пусто для всех дней<input type="date" id="scheduleDay" onchange="renderSchedule()"></label>
         </div>
+        <details id="periodEditor">
+            <summary style="cursor:pointer;font-weight:600;margin-bottom:12px">Добавить смену, отдых или отпуск</summary>
+            <form id="periodForm">
+                <div class="schedule-filter">
+                    <label>Водитель<select id="periodDriver" required></select></label>
+                    <label>Что планируем<select id="periodKind" onchange="periodMode()">
+                        <option value="SHIFT">Смена</option><option value="REST">Отдых</option><option value="VACATION">Отпуск</option>
+                    </select></label>
+                </div>
+                <div class="schedule-filter">
+                    <label>Начало<input type="datetime-local" id="periodFrom" required></label>
+                    <label>Окончание<input type="datetime-local" id="periodTo" required></label>
+                </div>
+                <div id="repeatShift">
+                    <label>Сколько недель повторять<input type="number" id="periodWeeks" value="1" min="1" max="52"></label>
+                    <div id="weekdays"></div>
+                    <p class="hint">Без отметок смена повторится в день начала. Для серии укажите время первой смены и дни работы.</p>
+                </div>
+                <div id="restLocation" hidden>
+                    <label>Где отдыхает водитель<select id="restType" onchange="periodMode()"><option>Дома</option><option>Гостиница</option></select></label>
+                    <label id="hotelField" hidden>Город и гостиница<input id="hotel" maxlength="140"></label>
+                </div>
+                <button id="submitPeriod">Сохранить смены</button>
+                <p id="periodMessage" role="status"></p>
+            </form>
+        </details>
+        <div class="weekToolbar">
+            <strong id="weekTitle"></strong>
+            <button onclick="changeWeek(-7)" aria-label="Предыдущая неделя">←</button>
+            <button onclick="changeWeek(0)">Сегодня</button>
+            <button onclick="changeWeek(7)" aria-label="Следующая неделя">→</button>
+        </div>
+        <div id="weekView"></div>
+        <p class="hint">Смена до 12 ч, за рулём до 9 ч. Между сменами минимум 12 ч отдыха. Не позднее чем через 6 суток нужен отдых 45 ч. Нажмите на дату для просмотра деталей.</p>
+        <h3 id="rosterTitle">Рейсы и периоды</h3>
         <div id="roster"></div>
         <small>Выезд подтверждает диспетчер. После возврата механик осматривает машину.</small>
     </section>
@@ -272,6 +321,8 @@
             <input type="datetime-local" id="startTime" oninput="updateEligibleVehicles()">
             <label for="expectedEnd">Плановый возврат</label>
             <input type="datetime-local" id="expectedEnd" oninput="updateEligibleVehicles()">
+            <label for="driveMinutes">План за рулём за весь рейс, минут</label>
+            <input id="driveMinutes" type="number" min="1" max="540" placeholder="Например, 360" oninput="updateEligibleVehicles()">
             <small id="scheduleHint"></small>
             <label for="startVehicle">Автомобиль</label>
             <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
@@ -288,6 +339,8 @@
             <select id="finishTripSelect"></select>
             <label>Дата и время возврата (по умолчанию сейчас)</label>
             <input type="datetime-local" id="finishTime">
+            <label for="actualDrive">Фактически за рулём, минут</label>
+            <input type="number" id="actualDrive" min="0" placeholder="Если пусто, останется план">
             <div class="hint">После возврата механик проведёт короткий осмотр.</div>
             <button onclick="finishTrip()">Завершить рейс</button>
         </div>
@@ -489,7 +542,7 @@
         else showAlert('Не удалось выйти. Попробуйте ещё раз.', true);
     }
 
-    let orders = [], drivers = [], plans = [], activeTrips = [];
+    let orders = [], drivers = [], plans = [], activeTrips = [], periods = [], completedTrips = [];
     const orderStates = {OPEN:'К выпуску', PLANNED:'Запланирована', IN_TRANSIT:'В пути', AWAITING_CONFIRMATION:'Ожидает подтверждения доставки', DELIVERED:'Доставлена', INTERRUPTED:'Рейс прерван', CANCELLED:'Отменена'};
 
     function navigate() {
@@ -542,6 +595,8 @@
         const active = data.trips.filter(t => !t.endTime);
         for (const trip of active) {
             const order = orders.find(o => o.tripId === trip.id);
+            if (trip.expectedEnd && trip.expectedEnd.slice(0,16) < localNow() || offsetTime(trip.startTime,720) <= localNow())
+                tasks.append(shiftRow('Рейс задерживается', trip.driver.fullName + ' · Проверьте время работы и следующие рейсы', 'График', () => openSchedule(trip.driver.id)));
             runs.append(shiftRow(order ? order.origin + ' → ' + order.destination : 'Служебный рейс № ' + trip.id,
                 trip.driver.fullName + ' · ' + vehicleLabel(trip.vehicle), 'К рейсу',
                 () => goToControl('dispatch','finishTripSelect',trip.id)));
@@ -603,6 +658,7 @@
         field('tripMode').value = mode;
         field('startTime').value = '';
         field('expectedEnd').value = '';
+        field('driveMinutes').value = '';
         updateEligibleVehicles();
     }
 
@@ -621,6 +677,9 @@
         field('scheduleHint').textContent = planning()
             ? 'Укажите обе даты по Минску. Занятые водители появятся после выбора времени за пределами их рейса.'
             : 'Укажите возврат, чтобы можно было назначить следующий рейс. Уточнить время можно в графике.';
+        const minutes = Number(field('driveMinutes').value);
+        if (minutes > 0) field('scheduleHint').textContent = 'За рулём ' + durationLabel(minutes) +
+            (minutes > 270 ? ' · Добавьте минимум 45 минут на перерыв.' : ' · После 4 ч 30 мин вождения нужен перерыв 45 мин.');
         fillSelect('startVehicle', vehicles.filter(v => categoryLabels[v.category] &&
             (planning() ? !['WRITTEN_OFF','WRITE_OFF_PENDING','AWAITING_TOW'].includes(v.status) : v.status === 'AVAILABLE') &&
             fitsSchedule('vehicle', v.id)),
@@ -635,8 +694,148 @@
         const start = field('startTime').value || localNow();
         fillSelect('startDriver', drivers.filter(d => (planning() || (!d.busy && !d.returnTripId)) &&
             (!d.currentAbsence || (planning() && start >= d.unavailableUntil.slice(0,16))) &&
-            fitsSchedule('driver', d.id) && vehicle && d.categories.includes(vehicle.category)),
+            periodFits(d.id, start, field('expectedEnd').value) && fitsSchedule('driver', d.id) && vehicle && d.categories.includes(vehicle.category)),
             d => d.fullName, 'Нет подходящих водителей на это время');
+    }
+
+    const periodNames = {SHIFT:'Смена', REST:'Отдых', VACATION:'Отпуск'};
+    const weekNames = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+    const durationLabel = minutes => Math.floor(minutes / 60) + ' ч ' + minutes % 60 + ' мин';
+    const offsetTime = (time, minutes) => new Date(Date.parse(time.slice(0,16) + ':00Z') + minutes*60000).toISOString().slice(0,16);
+    const addDays = (date, n) => offsetTime(date + 'T00:00', 1440*n).slice(0,10);
+    let weekAnchor = '';
+    weekNames.forEach((name, i) => {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = i+1;
+        label.append(input, ' ' + name);
+        field('weekdays').append(label);
+    });
+
+    field('periodEditor').ontoggle = () => {
+        if (field('periodEditor').open && field('scheduleDriver').value) {
+            field('periodDriver').value = field('scheduleDriver').value;
+        }
+    };
+    function periodMode() {
+        const kind = field('periodKind').value;
+        field('repeatShift').hidden = kind !== 'SHIFT';
+        field('periodWeeks').disabled = kind !== 'SHIFT';
+        field('restLocation').hidden = kind !== 'REST';
+        field('hotelField').hidden = field('restType').value !== 'Гостиница';
+        field('hotel').required = kind === 'REST' && !field('hotelField').hidden;
+        field('submitPeriod').textContent = {SHIFT:'Сохранить смены',REST:'Назначить отдых',VACATION:'Одобрить отпуск'}[kind];
+        field('periodMessage').textContent = '';
+    }
+
+    field('periodForm').onsubmit = async event => {
+        event.preventDefault();
+        const kind = field('periodKind').value;
+        const id = field('periodDriver').value;
+        const startTime = field('periodFrom').value;
+        const hotel = field('hotel').value.trim();
+        const location = field('restType').value === 'Дома' ? 'Дома' : 'Гостиница · ' + hotel;
+        const message = field('periodMessage');
+        if (kind === 'REST' && field('restType').value !== 'Дома' && !hotel) {
+            message.textContent = 'Укажите город и гостиницу';
+            return;
+        }
+        field('submitPeriod').disabled = true;
+        try {
+            const result = await submitOperation('/api/drivers/' + id + '/periods', {
+                kind, startTime, endTime:field('periodTo').value, location,
+                weeks:kind === 'SHIFT' ? Number(field('periodWeeks').value) : 1,
+                weekdays:Array.from(document.querySelectorAll('#weekdays input:checked'), i => Number(i.value))
+            }, 'График обновлён');
+            if (!result) { message.textContent = field('alertBox').textContent; return; }
+            message.textContent = 'Добавлено записей · ' + result.length;
+            weekAnchor = result[0].startTime.slice(0,10);
+            field('scheduleDay').value = '';
+            field('scheduleDriver').value = id;
+            renderSchedule();
+        } finally { field('submitPeriod').disabled = false; }
+    };
+
+    function periodFits(id, start, end) {
+        const until = end || offsetTime(start,1);
+        return periods.filter(p => p.driverId === id).every(p => {
+            const a = p.startTime.slice(0,16), b = p.endTime.slice(0,16);
+            if (p.kind !== 'SHIFT') return start >= b || until <= a;
+            return start >= a && until <= b || start >= offsetTime(b,720) || until <= offsetTime(a,-720);
+        });
+    }
+
+    function activeAbsence(id) {
+        const now = localNow();
+        const current = periods.filter(p => p.driverId === id);
+        const absent = current.find(p => p.kind !== 'SHIFT' && p.startTime.slice(0,16) <= now && p.endTime.slice(0,16) > now);
+        if (absent) return absent;
+        const shift = current.find(p => p.kind === 'SHIFT' && p.endTime.slice(0,16) <= now && offsetTime(p.endTime,720) > now);
+        return shift && {kind:'REST', endTime:offsetTime(shift.endTime,720)};
+    }
+
+    function changeWeek(days) {
+        weekAnchor = days ? addDays(weekAnchor,days) : localNow().slice(0,10);
+        field('scheduleDay').value = '';
+        renderSchedule();
+    }
+
+    function drawWeek(driver, day) {
+        const now = localNow();
+        weekAnchor = day || weekAnchor || now.slice(0,10);
+        const monday = addDays(weekAnchor,-((new Date(weekAnchor+'T00:00Z').getUTCDay()+6)%7));
+        const dates = weekNames.map((name,i) => addDays(monday,i));
+        field('weekTitle').textContent = monday + ' — ' + dates[6];
+        field('rosterTitle').textContent = day ? 'Записи за ' + day : 'Текущие и предстоящие назначения';
+        const table = document.createElement('table');
+        const header = table.createTHead().insertRow();
+        header.insertCell().textContent = 'Водитель';
+        dates.forEach((date,i) => {
+            const button = document.createElement('button');
+            button.textContent = weekNames[i] + ' ' + date.slice(8) + '.' + date.slice(5,7);
+            button.onclick = () => {field('scheduleDay').value = day === date ? '' : date; renderSchedule();};
+            header.insertCell().append(button);
+        });
+        const body = table.createTBody();
+        for (const d of drivers.filter(d => !driver || driver === String(d.id))) {
+            const row = body.insertRow();
+            const name = document.createElement('th');
+            name.textContent = d.fullName;
+            const weekMinutes = [...completedTrips,...activeTrips,...plans].filter(t => t.driver.id === d.id &&
+                dates.includes(t.startTime.slice(0,10))).reduce((sum,t) => sum + (t.drivingMinutes ??
+                    Math.max(0, (Date.parse((t.endTime || t.expectedEnd || now) + 'Z') - Date.parse(t.startTime + 'Z')) / 60000)),0);
+            const summary = document.createElement('small');
+            summary.textContent = 'За рулём · ' + durationLabel(Math.floor(weekMinutes));
+            name.append(summary);
+            row.append(name);
+            const entries = periods.filter(p => p.driverId === d.id).map(p => ({...p, title:periodNames[p.kind]}));
+            for (const shift of entries.filter(p => p.kind === 'SHIFT')) {
+                if (!entries.some(e => e.kind !== 'SHIFT' && e.startTime.slice(0,16) <= shift.endTime.slice(0,16)
+                        && e.endTime.slice(0,16) >= offsetTime(shift.endTime,720)))
+                    entries.push({kind:'REST', title:'Отдых',startTime:shift.endTime,endTime:offsetTime(shift.endTime,720)});
+            }
+            if (d.currentAbsence) entries.push({kind:d.currentAbsence,title:periodNames[d.currentAbsence],startTime:now,endTime:d.unavailableUntil});
+            for (const t of [...completedTrips,...activeTrips,...plans].filter(t => t.driver.id === d.id)) {
+                entries.push({title:t.endTime ? 'Завершён' : t.startTime.slice(0,16) > now ? 'План' : 'Рейс',
+                    startTime:t.startTime,endTime:t.endTime || t.expectedEnd || now,kind:'TRIP'});
+            }
+            entries.sort((a,b) => a.startTime.localeCompare(b.startTime));
+            for (const date of dates) {
+                const cell = row.insertCell();
+                for (const entry of entries) {
+                    const from = entry.startTime.slice(0,16), to = entry.endTime.slice(0,16);
+                    if (from >= addDays(date,1)+'T00:00' || to <= date+'T00:00') continue;
+                    const tag = document.createElement('small');
+                    tag.className = entry.kind;
+                    tag.textContent = entry.title + ' ' + (from.slice(0,10) < date ? '00:00' : from.slice(11)) + '–'
+                        + (to.slice(0,10) > date ? '24:00' : to.slice(11)) + (entry.location ? ' · ' + entry.location : '');
+                    cell.append(tag);
+                }
+                if (!cell.children.length) cell.textContent = '—';
+            }
+        }
+        field('weekView').replaceChildren(table);
     }
 
     function openSchedule(driverId) {
@@ -650,7 +849,9 @@
         const day = field('scheduleDay').value;
         const driver = field('scheduleDriver').value;
         const now = localNow();
+        drawWeek(driver, day);
         const rows = [
+            ...periods.map(p => ({...p, period:true, driver:drivers.find(d => d.id === p.driverId), expectedEnd:p.endTime})),
             ...plans.map(p => ({...p, planned:true})), ...activeTrips,
             ...drivers.filter(d => d.currentAbsence).map(d => ({
                 driver:d, absence:d.currentAbsence, startTime:now, expectedEnd:d.unavailableUntil
@@ -659,6 +860,18 @@
         for (const t of rows) {
             if (driver && driver !== String(t.driver.id)) continue;
             if (day && (t.startTime.slice(0,10) > day || t.expectedEnd?.slice(0,10) < day)) continue;
+            if (t.period) {
+                if (!day && t.endTime.slice(0,16) <= now) continue;
+                const canCancel = t.endTime.slice(0,16) > now && (t.kind !== 'SHIFT' || t.startTime.slice(0,16) > now);
+                const row = shiftRow(t.driver.fullName + ' · ' + periodNames[t.kind],
+                    displayTime(t.startTime) + ' → ' + displayTime(t.endTime) + (t.location ? ' · ' + t.location : '')
+                    + (t.kind === 'SHIFT' ? ' · Отдых до ' + displayTime(offsetTime(t.endTime,720)) : ''),
+                    'Отменить', canCancel ? () => {
+                        if (confirm('Отменить этот период графика?')) submitOperation('/api/periods/' + t.id + '/cancel', {}, 'Период отменён');
+                    } : null);
+                roster.append(row);
+                continue;
+            }
             if (t.absence) {
                 roster.append(shiftRow(t.driver.fullName, absenceLabels[t.absence] + ' до ' + displayTime(t.expectedEnd)));
                 continue;
@@ -674,7 +887,7 @@
                 row.firstChild.append(note);
             }
             const time = document.createElement('small');
-            time.textContent = displayTime(t.startTime) + ' → ' + displayTime(t.expectedEnd);
+            time.textContent = displayTime(t.startTime) + ' → ' + displayTime(t.expectedEnd) + (t.drivingMinutes ? ' · За рулём ' + durationLabel(t.drivingMinutes) : '');
             row.firstChild.append(time);
             const actions = document.createElement('div');
             actions.className = 'actions';
@@ -895,6 +1108,9 @@
         orders = data.shipments.sort((a,b) => a.due.localeCompare(b.due) || a.id-b.id);
         drivers = data.drivers;
         plans = data.plans;
+        periods = data.periods;
+        completedTrips = data.trips.filter(t => t.endTime);
+        fillSelect('periodDriver', drivers, d => d.fullName, 'Сначала добавьте водителя');
         activeTrips = data.trips.filter(t => !t.endTime);
         fillSelect('scheduleDriver', [{id:'',fullName:'Все водители'}, ...drivers], d => d.fullName, '');
         renderSchedule();
@@ -936,12 +1152,13 @@
         fillSelect('absenceDriver', data.drivers.filter(d => !d.busy && !d.returnTripId), d => d.fullName, 'Нет водителей вне рейса');
 
         data.drivers.forEach(d => {
+            const absence = activeAbsence(d.id);
             const cats = d.categories.filter(c => categoryLabels[c]).map(c => `<span class="cat-badge">${categoryLabels[c]}</span>`).join('');
             dBody.innerHTML += `<tr>
                 <td>#${d.id}</td>
                 <td><b>${escapeHtml(d.fullName)}</b></td>
                 <td>${cats}</td>
-                <td>${d.returnTripId ? 'Возвращается на базу' : d.busy ? '<span class="badge st-IN_USE">В рейсе</span>' : d.currentAbsence ? absenceLabels[d.currentAbsence] + ' до ' + d.unavailableUntil.replace('T', ' ') : '<span class="badge st-AVAILABLE">Свободен</span>'}</td>
+                <td>${absence && !d.busy && !d.returnTripId ? periodNames[absence.kind] + ' до ' + displayTime(absence.endTime) + (absence.location ? ' · ' + escapeHtml(absence.location) : '') : d.returnTripId ? 'Возвращается на базу' : d.busy ? '<span class="badge st-IN_USE">В рейсе</span>' : d.currentAbsence ? absenceLabels[d.currentAbsence] + ' до ' + d.unavailableUntil.replace('T', ' ') : '<span class="badge st-AVAILABLE">Свободен</span>'}</td>
             </tr>`;
         });
 
@@ -995,15 +1212,18 @@
         const plan = planning();
         const startTime = field('startTime').value || localNow();
         const expectedEnd = field('expectedEnd').value;
-        if (plan && (!field('startTime').value || !expectedEnd))
+        const drivingMinutes = Number(field('driveMinutes').value);
+        if (!Number.isInteger(drivingMinutes) || drivingMinutes < 1 || drivingMinutes > 540)
+            return showAlert('Укажите от 1 до 540 минут за рулём', true);
+        if (!expectedEnd || (plan && !field('startTime').value))
             return showAlert('Укажите даты выезда и возврата', true);
         const result = await submitOperation(plan ? '/api/plans' : '/api/trips/start', {
             shipmentId:field('shipmentSelect').value, driverId:field('startDriver').value,
-            vehicleId:field('startVehicle').value, startTime, expectedEnd
+            vehicleId:field('startVehicle').value, startTime, expectedEnd, drivingMinutes
         }, plan ? 'Рейс добавлен в график' : 'Рейс начат');
         if (result) {
             selectMode('now');
-            if (plan) openSchedule(result.driver.id);
+            if (plan) { weekAnchor = result.startTime.slice(0,10); openSchedule(result.driver.id); }
         }
     }
 
@@ -1014,11 +1234,13 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+                drivingMinutes: field('actualDrive').value,
                 endTime: document.getElementById('finishTime').value || localNow()
             })
         });
         const data = await res.json();
         if (!res.ok) return showAlert('Ошибка: ' + data.error, true);
+        field('actualDrive').value = '';
         showAlert('Рейс закрыт. Машина ожидает осмотра механика.');
         loadDashboard();
     }

@@ -295,9 +295,9 @@ public class FleetServiceTest {
     void busyDriverCanReserveAfterReturnAndCancelWithoutEndingTrip() {
         var now = minute();
         var order = shipments.save(new Shipment("Компания", "Минск", "Брест", "Товар", now.plusDays(2)));
-        var trip = schedule.start(driver.getId(), truck.getId(), null, now, null);
+        var trip = schedule.start(driver.getId(), truck.getId(), null, now, now.plusHours(2));
         schedule.setReturn(trip.getId(), now.plusHours(3));
-        var plan = schedule.reserve(driver.getId(), truck.getId(), order.getId(), now.plusHours(3), now.plusHours(6));
+        var plan = schedule.reserve(driver.getId(), truck.getId(), order.getId(), now.plusHours(3), now.plusHours(6), 120);
         assertEquals("PLANNED", order.getStatus());
         assertTrue(driver.isBusy());
         assertEquals(VehicleStatus.IN_USE, truck.getStatus());
@@ -348,5 +348,89 @@ public class FleetServiceTest {
         fleetService.startTrip(driver.getId(), truck.getId(), now.minusHours(2));
         var plan = plans.save(new TripPlan(driver, truck, now.minusHours(1), now.plusHours(4)));
         assertThrows(IllegalStateException.class, () -> schedule.depart(plan.getId()));
+    }
+
+    @Autowired private com.example.fleet.service.DriverCalendar calendar;
+
+    @Test
+    void overnightTripsShareOneTwelveHourLimit() {
+        var start = minute().plusDays(2).withHour(20).withMinute(0);
+        schedule.reserve(driver.getId(), truck.getId(), null, start, start.plusHours(6));
+        schedule.reserve(driver.getId(), truck.getId(), null, start.plusHours(7), start.plusHours(12));
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                start.plusHours(12), start.plusHours(13)));
+    }
+
+    @Test
+    void repeatedShiftsAllowTripsAfterRest() {
+        var start = minute().plusDays(2).withHour(8);
+        var shifts = calendar.add(driver.getId(), DriverPeriod.Kind.SHIFT, start, start.plusHours(12), 3,
+                Set.of(1,2,3,4,5));
+        assertEquals(15, shifts.size());
+        var first = shifts.get(0);
+        schedule.reserve(driver.getId(), truck.getId(), null, first.getStartTime(), first.getEndTime());
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                first.getEndTime(), first.getEndTime().plusHours(1)));
+    }
+
+    @Test
+    void vacationBlocksBookingsAndCanBeCancelled() {
+        var start = minute().plusWeeks(2);
+        var absence = calendar.add(driver.getId(), DriverPeriod.Kind.VACATION, start, start.plusDays(7), 1, Set.of()).get(0);
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                start.minusHours(1), start.plusHours(1)));
+        calendar.cancel(absence.getId());
+        assertNotNull(schedule.reserve(driver.getId(), truck.getId(), null, start, start.plusHours(5)));
+    }
+
+    @Test
+    void newAbsenceCannotCoverExistingPlan() {
+        var start = minute().plusDays(3);
+        schedule.reserve(driver.getId(), truck.getId(), null, start, start.plusHours(8));
+        assertThrows(IllegalStateException.class, () -> calendar.add(driver.getId(), DriverPeriod.Kind.REST,
+                start.plusHours(7), start.plusHours(9), 1, Set.of()));
+    }
+
+    @Test
+    void twelveHoursBetweenShiftsIsEnough() {
+        var start = minute().plusDays(4);
+        calendar.add(driver.getId(), DriverPeriod.Kind.SHIFT, start, start.plusHours(8), 1, Set.of());
+        calendar.add(driver.getId(), DriverPeriod.Kind.SHIFT, start.plusHours(20), start.plusHours(28), 1, Set.of());
+        assertThrows(IllegalArgumentException.class, () -> calendar.add(driver.getId(), DriverPeriod.Kind.SHIFT,
+                start.plusWeeks(1), start.plusWeeks(1).plusHours(13), 1, Set.of()));
+    }
+
+    @Test
+    void longDriveRequiresFortyFiveMinuteBreak() {
+        var start = minute().plusDays(2);
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                start, start.plusMinutes(314), 271));
+    }
+
+    @Test
+    void nineHoursDrivingWithBreakIsAllowed() {
+        var start = minute().plusDays(2);
+        var plan = schedule.reserve(driver.getId(), truck.getId(), null, start, start.plusMinutes(585), 540);
+        assertEquals(540, plan.getDrivingMinutes());
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                start.plusHours(11), start.plusHours(12), 1));
+    }
+
+    @Test
+    void seventhConsecutiveShiftRequiresWeeklyRest() {
+        var start = minute().plusDays(2);
+        assertThrows(IllegalStateException.class, () -> calendar.add(driver.getId(), DriverPeriod.Kind.SHIFT,
+                start, start.plusHours(8), 1, Set.of(1,2,3,4,5,6,7)));
+    }
+
+    @Test
+    void twoWeekLimitIncludesNextWeekWhenBackfilling() {
+        var monday = minute().plusWeeks(2).with(java.time.DayOfWeek.MONDAY);
+        for (int day : new int[]{0,1,2,3,4,7,8,9,10,11}) {
+            var from = monday.plusDays(day);
+            schedule.reserve(driver.getId(), truck.getId(), null, from, from.plusHours(10), 540);
+        }
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                monday.plusDays(5), monday.plusDays(5).plusHours(1), 1));
     }
 }

@@ -30,6 +30,10 @@ public class Trip {
     // Дата и время завершения рейса (пока рейс не завершен, значение равно null)
     private LocalDateTime endTime;
     private LocalDateTime expectedEnd;
+    private Integer drivingMinutes;
+
+    public Integer getDrivingMinutes() { return drivingMinutes; }
+    public void setDrivingMinutes(Integer minutes) { drivingMinutes = minutes; }
 
     public LocalDateTime getExpectedEnd() { return expectedEnd; }
     public void setExpectedEnd(LocalDateTime expectedEnd) { this.expectedEnd = expectedEnd; }

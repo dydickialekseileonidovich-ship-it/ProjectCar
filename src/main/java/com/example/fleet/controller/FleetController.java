@@ -4,6 +4,7 @@ import com.example.fleet.model.*;
 import com.example.fleet.repository.*;
 import com.example.fleet.service.FleetService;
 import com.example.fleet.service.ScheduleService;
+import com.example.fleet.service.DriverCalendar;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -26,14 +27,16 @@ public class FleetController {
     private final TripRepository tripRepo;
     private final MaintenanceRepository maintenanceRepo;
 
+    private final DriverCalendar calendar;
     private final ScheduleService schedule;
     private final TripPlanRepository plans;
 
-    public FleetController(ScheduleService schedule, TripPlanRepository plans, ShipmentRepository shipments, FleetService fleetService,
+    public FleetController(DriverCalendar calendar, ScheduleService schedule, TripPlanRepository plans, ShipmentRepository shipments, FleetService fleetService,
                            DriverRepository driverRepo,
                            VehicleRepository vehicleRepo,
                            TripRepository tripRepo,
                            MaintenanceRepository maintenanceRepo) {
+        this.calendar = calendar;
         this.schedule = schedule;
         this.plans = plans;
         this.shipments = shipments;
@@ -50,6 +53,7 @@ public class FleetController {
     @GetMapping("/dashboard")
     public Map<String, Object> getDashboard() {
         Map<String, Object> data = new LinkedHashMap<>();
+        data.put("periods", calendar.list());
         data.put("serviceInterval", fleetService.serviceInterval());
         data.put("shipments", shipments.findAll());
         data.put("drivers", driverRepo.findAll());
@@ -99,18 +103,26 @@ public class FleetController {
         return id == null || id.isBlank() ? null : Long.valueOf(id);
     }
 
+    private int driving(Map<String, String> payload) {
+        try {
+            return Integer.parseInt(payload.get("drivingMinutes"));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Укажите время за рулём в минутах");
+        }
+    }
+
     @PostMapping("/trips/start")
     public Trip startTrip(@RequestBody Map<String, String> payload) {
         String end = payload.get("expectedEnd");
         return schedule.start(Long.valueOf(payload.get("driverId")), Long.valueOf(payload.get("vehicleId")),
                 shipmentId(payload), parseTime(payload.get("startTime")),
-                end == null || end.isBlank() ? null : parseTime(end));
+                parseTime(end), driving(payload));
     }
 
     @PostMapping("/plans")
     public TripPlan reserve(@RequestBody Map<String, String> payload) {
         return schedule.reserve(Long.valueOf(payload.get("driverId")), Long.valueOf(payload.get("vehicleId")),
-                shipmentId(payload), parseTime(payload.get("startTime")), parseTime(payload.get("expectedEnd")));
+                shipmentId(payload), parseTime(payload.get("startTime")), parseTime(payload.get("expectedEnd")), driving(payload));
     }
 
     @PostMapping("/plans/{id}/depart")
@@ -128,9 +140,18 @@ public class FleetController {
      * Завершение активного рейса.
      */
     @PostMapping("/trips/{tripId}/finish")
+    @org.springframework.transaction.annotation.Transactional
     public Trip finishTrip(@PathVariable Long tripId, @RequestBody Map<String, String> payload) {
         LocalDateTime endTime = parseTime(payload.get("endTime"));
-        return fleetService.finishTrip(tripId, endTime);
+        Trip trip = fleetService.finishTrip(tripId, endTime);
+        String actual = payload.get("drivingMinutes");
+        if (actual != null && !actual.isBlank()) {
+            int minutes = driving(payload);
+            if (minutes < 0 || minutes > java.time.Duration.between(trip.getStartTime(), endTime).toMinutes())
+                throw new IllegalArgumentException("Проверьте время вождения и продолжительность рейса");
+            trip.setDrivingMinutes(minutes);
+        }
+        return trip;
     }
 
     /**
@@ -146,12 +167,27 @@ public class FleetController {
                 action == null ? null : MaintenanceAction.valueOf(action));
     }
 
+    public record PeriodInput(String kind, String startTime, String endTime, Integer weeks, Set<Integer> weekdays, String location) {}
+
+    @PostMapping("/drivers/{id}/periods")
+    public List<DriverPeriod> addPeriods(@PathVariable Long id, @RequestBody PeriodInput payload) {
+        if (payload.kind() == null) throw new IllegalArgumentException("Выберите тип периода");
+        return calendar.add(id, DriverPeriod.Kind.valueOf(payload.kind()), parseTime(payload.startTime()),
+                parseTime(payload.endTime()), payload.weeks() == null ? 1 : payload.weeks(),
+                payload.weekdays() == null ? Set.of() : payload.weekdays(), payload.location());
+    }
+
+    @PostMapping("/periods/{id}/cancel")
+    public DriverPeriod cancelPeriod(@PathVariable Long id) { return calendar.cancel(id); }
+
     @PostMapping("/drivers/{driverId}/availability")
+    @org.springframework.transaction.annotation.Transactional
     public Driver setDriverAvailability(@PathVariable Long driverId, @RequestBody Map<String, String> payload) {
         String status = payload.getOrDefault("status", "");
         if ("AVAILABLE".equals(status)) {
             return fleetService.setDriverAbsence(driverId, null, null);
         }
+        calendar.checkImmediateAbsence(driverId, parseTime(payload.get("until")));
         return fleetService.setDriverAbsence(driverId, DriverAbsence.valueOf(status),
                 parseTime(payload.get("until")));
     }
