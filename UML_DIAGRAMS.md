@@ -18,6 +18,37 @@ classDiagram
     Trip --> Vehicle
     MaintenanceRecord --> Vehicle
     Shipment --> Trip
+    class FleetController {
+        +getDashboard()
+        +createShipment()
+        +reserve()
+        +depart()
+        +finishTrip()
+        +performMaintenance()
+        +confirmDelivery()
+    }
+    class ScheduleService {
+        +reserve() TripPlan
+        +cancel() TripPlan
+        +start() Trip
+        +depart() Trip
+        +setReturn() Trip
+    }
+    class FleetService {
+        +startTrip() Trip
+        +finishTrip() Trip
+        +setDriverAbsence() Driver
+        +performMaintenance() MaintenanceRecord
+        +writeOffVehicle() MaintenanceRecord
+        +getDriverWorkHoursReport()
+        +getVehicleUsageReport()
+    }
+    class MaintenanceRecord {
+        -Long id
+        -Vehicle vehicle
+        -LocalDateTime timestamp
+        -String description
+    }
     class Driver {
         CargoPermit cargoPermit
         boolean busy
