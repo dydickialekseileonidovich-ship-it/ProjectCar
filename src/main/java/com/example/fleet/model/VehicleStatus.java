@@ -9,5 +9,8 @@ public enum VehicleStatus {
     IN_USE,             // Находится в рейсе прямо сейчас
     NEEDS_MAINTENANCE,  // Требуется ТО перед следующей поездкой
     UNDER_MAINTENANCE,
+    WAITING_INSPECTION,
+    AWAITING_TOW,
+    WRITE_OFF_PENDING,
     WRITTEN_OFF
 }

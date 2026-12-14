@@ -64,6 +64,7 @@ public class FleetServiceTest {
         LocalDateTime start = LocalDateTime.of(2026, 11, 16, 8, 0);
         Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
         fleetService.finishTrip(trip.getId(), start.plusHours(5));
+        fleetService.inspect(truck.getId(), trip.getId(), false, "Неисправность", "Механик");
 
         LocalDateTime eveningTime = LocalDateTime.of(2026, 11, 16, 19, 0);
         assertThrows(IllegalStateException.class, () ->
@@ -114,6 +115,7 @@ public class FleetServiceTest {
         LocalDateTime start = LocalDateTime.of(2026, 11, 21, 8, 0); // Суббота
         Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
         fleetService.finishTrip(trip.getId(), start.plusHours(3));
+        fleetService.inspect(truck.getId(), trip.getId(), false, "Неисправность", "Механик");
 
         LocalDateTime saturdayNoon = LocalDateTime.of(2026, 11, 21, 12, 0);
         assertThrows(IllegalStateException.class, () ->
@@ -163,32 +165,113 @@ public class FleetServiceTest {
         assertEquals(start.plusMinutes(20), trip.getEndTime());
         assertEquals("Двигатель заглох", trip.getEndReason());
         assertFalse(driver.isBusy());
-        assertEquals(VehicleStatus.NEEDS_MAINTENANCE, truck.getStatus());
+        assertEquals(VehicleStatus.AWAITING_TOW, truck.getStatus());
         assertThrows(IllegalStateException.class, () -> fleetService.finishTrip(trip.getId(), start.plusHours(1)));
     }
 
     @Test
-    void writingOffActiveVehicleKeepsHistoryAndBlocksReuse() {
-        LocalDateTime start = LocalDateTime.of(2026, 11, 21, 22, 0);
-        Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
-        MaintenanceRecord record = fleetService.writeOffVehicle(truck.getId(), "Утрата после аварии", start.plusHours(1));
-
-        assertTrue(record.getDescription().contains("Утрата после аварии"));
-        assertEquals(start.plusHours(1), trip.getEndTime());
-        assertFalse(driver.isBusy());
-        assertEquals(VehicleStatus.WRITTEN_OFF, truck.getStatus());
-        assertThrows(IllegalStateException.class, () ->
-                fleetService.startTrip(driver.getId(), truck.getId(), start.plusHours(2)));
-        assertThrows(IllegalStateException.class, () ->
-                fleetService.performMaintenance(truck.getId(), "Осмотр", start.plusHours(2)));
-        assertThrows(IllegalStateException.class, () ->
-                fleetService.writeOffVehicle(truck.getId(), "Повтор", start.plusHours(2)));
+    void driverReturnsAfterBreakdown() {
+        var trip = fleetService.startTrip(driver.getId(), truck.getId(), minute().minusHours(2));
+        fleetService.performMaintenance(truck.getId(), "Поломка", minute().minusHours(1), MaintenanceAction.BREAKDOWN);
+        assertEquals(trip.getId(), driver.getReturnTripId());
+        var other = vehicleRepo.save(new Vehicle("AB1234", "MAN", VehicleCategory.TRUCK));
+        assertThrows(IllegalStateException.class, () -> fleetService.startTrip(driver.getId(), other.getId(), minute()));
+        fleetService.confirmDriverReturn(trip.getId(), "С коллегой");
+        assertNull(driver.getReturnTripId());
+        assertEquals("С коллегой", trip.getReturnMethod());
+        assertNotNull(trip.getDriverReturnedAt());
+        assertEquals(VehicleStatus.AWAITING_TOW, truck.getStatus());
+        fleetService.confirmTow(trip.getId());
+        assertEquals(VehicleStatus.NEEDS_MAINTENANCE, truck.getStatus());
     }
+
+    @Test
+    void routineInspectionReleasesTruckUnlessServiceDue() {
+        var due = minute().toLocalDate().plusDays(2);
+        fleetService.planService(truck.getId(), due);
+        var trip = fleetService.startTrip(driver.getId(), truck.getId(), minute().minusHours(2));
+        fleetService.finishTrip(trip.getId(), minute().minusHours(1));
+        assertEquals(VehicleStatus.WAITING_INSPECTION, truck.getStatus());
+        fleetService.inspect(truck.getId(), trip.getId(), true, "", "Механик");
+        assertEquals(VehicleStatus.AVAILABLE, truck.getStatus());
+        assertEquals(due, truck.getServiceDue());
+        fleetService.planService(truck.getId(), minute().toLocalDate());
+        assertEquals(VehicleStatus.NEEDS_MAINTENANCE, truck.getStatus());
+    }
+
+    @Test
+    void unscheduledFullMaintenanceRestartsIntervalFromCompletion() {
+        assertEquals(6, fleetService.serviceInterval());
+        var start = LocalDateTime.of(2026, 12, 14, 8, 0);
+        truck.setServiceDue(start.toLocalDate().plusDays(3));
+        fleetService.performMaintenance(truck.getId(), "Ремонт", start, MaintenanceAction.REQUEST_INSPECTION);
+        fleetService.performMaintenance(truck.getId(), "Начало", start, MaintenanceAction.BASE_SERVICE);
+        var end = start.plusDays(1);
+        fleetService.performMaintenance(truck.getId(), "Готово", end, MaintenanceAction.CONFIRM_SERVICE);
+        assertEquals(end.toLocalDate().plusMonths(6), truck.getServiceDue());
+        fleetService.changeInterval(4);
+        assertEquals(4, fleetService.serviceInterval());
+        assertEquals(end.toLocalDate().plusMonths(6), truck.getServiceDue());
+    }
+
+    @Test
+    void cannotWriteOffDuringTrip() {
+        var trip = fleetService.startTrip(driver.getId(), truck.getId(), minute().minusHours(1));
+        assertThrows(IllegalStateException.class, () ->
+                fleetService.decideWriteOff(truck.getId(), 1L, true, "Диспетчер"));
+        assertTrue(driver.isBusy());
+        assertNull(trip.getEndTime());
+    }
+
+    private MaintenanceRecord inspection() {
+        var time = LocalDateTime.of(2025, 1, 13, 9, 0);
+        fleetService.performMaintenance(truck.getId(), "Осмотр", time, MaintenanceAction.REQUEST_INSPECTION);
+        fleetService.performMaintenance(truck.getId(), "Проверка", time, MaintenanceAction.BASE_SERVICE);
+        return fleetService.recommendWriteOff(truck.getId(), "Износ", "Механик");
+    }
+
+    @Test
+    void reviewAndFinalDecision() {
+        var record = inspection();
+        assertEquals(VehicleStatus.WRITE_OFF_PENDING, truck.getStatus());
+        assertEquals(record.getId(), truck.getRecommendationId());
+        var decision = fleetService.decideWriteOff(truck.getId(), record.getId(), true, "Диспетчер");
+        assertTrue(decision.getDescription().contains("Диспетчер"));
+        assertEquals(VehicleStatus.WRITTEN_OFF, truck.getStatus());
+        assertNull(truck.getRecommendationId());
+    }
+
+    @Test
+    void rejectionResumesMaintenanceAndOldDecisionCannotBeReused() {
+        var record = inspection();
+        fleetService.decideWriteOff(truck.getId(), record.getId(), false, "Диспетчер");
+        assertEquals(VehicleStatus.UNDER_MAINTENANCE, truck.getStatus());
+        fleetService.recommendWriteOff(truck.getId(), "Повторный осмотр", "Механик");
+        assertThrows(IllegalStateException.class, () ->
+                fleetService.decideWriteOff(truck.getId(), record.getId(), true, "Диспетчер"));
+    }
+
+    @Test
+    void pendingVehicleCannotBeBooked() {
+        inspection();
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), truck.getId(), null,
+                minute().plusHours(1), minute().plusHours(3)));
+    }
+
+    @Test
+    void resolveExistingPlansBeforeWriteOff() {
+        schedule.reserve(driver.getId(), truck.getId(), null, minute().plusHours(1), minute().plusHours(3));
+        var record = inspection();
+        assertThrows(IllegalStateException.class, () ->
+                fleetService.decideWriteOff(truck.getId(), record.getId(), true, "Диспетчер"));
+    }
+
     @Test
     void serviceRequiresExplicitConfirmationBeforeDispatch() {
         LocalDateTime start = LocalDateTime.of(2026, 11, 16, 8, 0);
         Trip trip = fleetService.startTrip(driver.getId(), truck.getId(), start);
         fleetService.finishTrip(trip.getId(), start.plusHours(1));
+        fleetService.inspect(truck.getId(), trip.getId(), false, "Неисправность", "Механик");
         fleetService.performMaintenance(truck.getId(), "Осмотр", start.plusHours(2));
         assertEquals(VehicleStatus.UNDER_MAINTENANCE, truck.getStatus());
         assertThrows(IllegalStateException.class, () -> fleetService.startTrip(driver.getId(), truck.getId(), start.plusHours(3)));

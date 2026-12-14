@@ -24,12 +24,10 @@ public class Driver {
 
     // Флаг занятости: true — водитель сейчас в рейсе (не может взять вторую машину одновременно)
     private boolean busy = false;
+    private Long returnTripId;
 
-    @Embedded
-    private CargoPermit cargoPermit;
-
-    public CargoPermit getCargoPermit() { return cargoPermit; }
-    public void setCargoPermit(CargoPermit permit) { this.cargoPermit = permit; }
+    public Long getReturnTripId() { return returnTripId; }
+    public void setReturnTripId(Long id) { returnTripId = id; }
 
     @Version
     private long version;

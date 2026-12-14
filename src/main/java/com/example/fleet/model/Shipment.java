@@ -14,10 +14,9 @@ public class Shipment {
     private String destination;
     private String cargo;
     private LocalDateTime due;
-    private String requiredVehicleType;
-    private String cargoClass;
-    private String unNumber;
-    private String carriageMode;
+    // Retain a read-only marker so legacy restricted orders cannot be dispatched as ordinary freight.
+    @Column(name = "cargo_class", insertable = false, updatable = false)
+    private String legacyClassification;
     private boolean cancelled;
     private boolean delivered;
     @OneToOne
@@ -29,7 +28,7 @@ public class Shipment {
     public Long getPlanId() { return plan == null ? null : plan.getId(); }
     public void reserve(TripPlan plan) {
         requireOpen();
-        checkPermit(plan.getDriver(), plan.getVehicle(), plan.getStartTime());
+        requireSupportedCargo();
         this.plan = plan;
     }
     public void releasePlan() { plan = null; }
@@ -55,49 +54,15 @@ public class Shipment {
         if (trip != null || plan != null || cancelled) throw new IllegalStateException("Заявка уже обработана");
     }
 
-    public void classify(String cargoClass, String unNumber, String mode) {
-        if (cargoClass == null || cargoClass.isBlank()) {
-            if ((unNumber != null && !unNumber.isBlank()) || (mode != null && !mode.isBlank()))
-                throw new IllegalArgumentException("Укажите класс опасного груза");
-            return;
-        }
-        if (!CargoPermit.CLASSES.contains(cargoClass) || unNumber == null || !unNumber.matches("[0-9]{4}")
-                || !("PACKAGES".equals(mode) || "TANK".equals(mode)))
-            throw new IllegalArgumentException("Проверьте класс, четырёхзначный номер ООН и способ перевозки");
-        this.cargoClass = cargoClass;
-        this.unNumber = unNumber;
-        carriageMode = mode;
-    }
-
-    public void requireVehicleType(String type) {
-        if (type == null || type.isBlank()) return;
-        if (cargoClass == null || !CargoPermit.VEHICLE_TYPES.contains(type))
-            throw new IllegalArgumentException("Проверьте требуемый тип ТС по ДОПОГ");
-        requiredVehicleType = type;
-    }
-
-    public String getRequiredVehicleType() { return requiredVehicleType; }
-    public String getCargoClass() { return cargoClass; }
-    public String getUnNumber() { return unNumber; }
-    public String getCarriageMode() { return carriageMode; }
-
     public void dispatch(Trip trip) {
         requireOpen();
-        checkPermit(trip.getDriver(), trip.getVehicle(), trip.getStartTime());
+        requireSupportedCargo();
         this.trip = trip;
     }
 
-    private void checkPermit(Driver assignedDriver, Vehicle assignedVehicle, LocalDateTime start) {
-        if (cargoClass != null) {
-            var date = start.toLocalDate();
-            CargoPermit driver = assignedDriver.getCargoPermit();
-            CargoPermit vehicle = assignedVehicle.getCargoPermit();
-            if (driver == null || !driver.covers(cargoClass, carriageMode, date))
-                throw new IllegalStateException("Нет действующего допуска водителя для этого груза и способа перевозки");
-            if (vehicle == null || !vehicle.covers(cargoClass, carriageMode, date)
-                    || (requiredVehicleType != null && !requiredVehicleType.equals(vehicle.getVehicleType())))
-                throw new IllegalStateException("Нет действующего допуска автомобиля для этого груза и способа перевозки");
-        }
+    private void requireSupportedCargo() {
+        if (legacyClassification != null && !legacyClassification.isBlank())
+            throw new IllegalStateException("Архивная заявка другого типа недоступна для выпуска");
     }
 
     public void cancel() {

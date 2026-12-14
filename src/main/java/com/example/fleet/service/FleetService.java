@@ -24,10 +24,13 @@ public class FleetService {
     private final TripRepository tripRepo;
     private final MaintenanceRepository maintenanceRepo;
     private final EntityManager entityManager;
+    private final TripPlanRepository plans;
 
     // Внедрение зависимостей (Dependency Injection) через конструктор
     public FleetService(DriverRepository driverRepo, VehicleRepository vehicleRepo,
-                        TripRepository tripRepo, MaintenanceRepository maintenanceRepo, EntityManager entityManager) {
+                        TripRepository tripRepo, MaintenanceRepository maintenanceRepo, EntityManager entityManager,
+                        TripPlanRepository plans) {
+        this.plans = plans;
         this.driverRepo = driverRepo;
         this.vehicleRepo = vehicleRepo;
         this.tripRepo = tripRepo;
@@ -46,6 +49,8 @@ public class FleetService {
         Vehicle vehicle = findVehicle(vehicleId);
 
         // ПРОВЕРКА ПРАВИЛА №1: Один водитель не может управлять несколькими авто одновременно
+        if (driver.getReturnTripId() != null)
+            throw new IllegalStateException("Сначала подтвердите возвращение водителя на базу");
         if (driver.isBusy()) {
             throw new IllegalStateException("Водитель уже находится в другом рейсе!");
         }
@@ -55,11 +60,11 @@ public class FleetService {
             throw new IllegalStateException("Водитель " + status + " до " + driver.getUnavailableUntil());
         }
         // ПРОВЕРКА ПРАВИЛА №2: У водителя должна быть открыта категория прав для данного вида ТС
-        if (!driver.getCategories().contains(vehicle.getCategory())) {
+        if (vehicle.getCategory() != VehicleCategory.TRUCK || !driver.getCategories().contains(vehicle.getCategory())) {
             throw new IllegalStateException("У водителя нет нужной категории прав: " + vehicle.getCategory());
         }
         // ПРОВЕРКА ПРАВИЛА №3: Автомобиль должен быть свободен и обслужен (статус AVAILABLE)
-        if (vehicle.getStatus() != VehicleStatus.AVAILABLE) {
+        if (vehicle.getStatus() != VehicleStatus.AVAILABLE || vehicle.serviceDueOn(startTime.toLocalDate())) {
             throw new IllegalStateException("Автомобиль недоступен для выпуска в рейс");
         }
 
@@ -80,7 +85,9 @@ public class FleetService {
         Trip trip = tripRepo.findById(tripId)
                 .orElseThrow(() -> new IllegalArgumentException("Рейс не найден"));
 
-        return closeTrip(trip, endTime, null, VehicleStatus.NEEDS_MAINTENANCE);
+        closeTrip(trip, endTime, null, VehicleStatus.NEEDS_MAINTENANCE);
+        trip.getVehicle().setInspectionTripId(tripId);
+        return trip;
     }
 
     private Trip closeTrip(Trip trip, LocalDateTime endTime, String reason, VehicleStatus nextStatus) {
@@ -101,6 +108,8 @@ public class FleetService {
     public Driver setDriverAbsence(Long driverId, DriverAbsence absence, LocalDateTime until) {
         Driver driver = driverRepo.findById(driverId)
                 .orElseThrow(() -> new IllegalArgumentException("Водитель не найден"));
+        if (driver.getReturnTripId() != null)
+            throw new IllegalStateException("Сначала подтвердите возвращение водителя на базу");
         if (driver.isBusy()) {
             throw new IllegalStateException("Водитель находится в рейсе");
         }
@@ -123,6 +132,15 @@ public class FleetService {
         if (vehicle.getStatus() == VehicleStatus.WRITTEN_OFF) {
             throw new IllegalStateException("Автомобиль списан");
         }
+        if (vehicle.getStatus() == VehicleStatus.WRITE_OFF_PENDING)
+            throw new IllegalStateException("Сначала рассмотрите заключение механика");
+        if (action == MaintenanceAction.REQUEST_INSPECTION) {
+            if (vehicle.getStatus() != VehicleStatus.AVAILABLE)
+                throw new IllegalStateException("Направить на осмотр можно только свободный автомобиль");
+            checkAfterLastTrip(vehicle, time);
+            vehicle.setStatus(VehicleStatus.NEEDS_MAINTENANCE);
+            return maintenanceRepo.save(new MaintenanceRecord(vehicle, time, "[На осмотр] " + requireDescription(description)));
+        }
         if (action == null) {
             action = vehicle.getStatus() == VehicleStatus.IN_USE
                     ? MaintenanceAction.ROADSIDE_REPAIR : MaintenanceAction.BASE_SERVICE;
@@ -141,6 +159,8 @@ public class FleetService {
             };
             if (action == MaintenanceAction.BREAKDOWN) {
                 closeTrip(trip, time, description, VehicleStatus.NEEDS_MAINTENANCE);
+                trip.getDriver().setReturnTripId(trip.getId());
+                vehicle.setTowTripId(trip.getId());
             } else {
                 entityManager.lock(vehicle, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
             }
@@ -158,10 +178,14 @@ public class FleetService {
             throw new IllegalStateException("Обслуживание на базе проводится только в будние дни с 08:00 до 17:00");
         }
         checkAfterLastTrip(vehicle, time);
+        if (vehicle.getTowedAt() != null && time.isBefore(vehicle.getTowedAt()))
+            throw new IllegalArgumentException("Машина ещё не была доставлена на базу");
         if (confirming) {
             if (time.isBefore(vehicle.getMaintenanceStartedAt())) {
                 throw new IllegalArgumentException("Завершение ТО не может быть раньше его начала");
             }
+            vehicle.setServiceDue(time.toLocalDate().plusMonths(serviceInterval()));
+            vehicle.setTowedAt(null);
             vehicle.setStatus(VehicleStatus.AVAILABLE);
         } else {
             vehicle.startMaintenance(time);
@@ -171,19 +195,90 @@ public class FleetService {
     }
 
     @Transactional
-    public MaintenanceRecord writeOffVehicle(Long vehicleId, String reason, LocalDateTime time) {
+    public MaintenanceRecord confirmTow(Long tripId) {
+        Trip trip = tripRepo.findById(tripId).orElseThrow(() -> new IllegalArgumentException("Рейс не найден"));
+        Vehicle vehicle = trip.getVehicle();
+        var now = LocalDateTime.now(Driver.FLEET_ZONE);
+        if (!tripId.equals(vehicle.getTowTripId()) || now.isBefore(trip.getEndTime()))
+            throw new IllegalStateException("Проверьте время поломки и статус эвакуации");
+        vehicle.setTowTripId(null);
+        vehicle.setTowedAt(now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES));
+        return maintenanceRepo.save(new MaintenanceRecord(vehicle, now, "[Эвакуация] Машина на базе · рейс № " + tripId));
+    }
+
+    @Transactional
+    public MaintenanceRecord inspect(Long vehicleId, Long tripId, boolean passed, String note, String mechanic) {
         Vehicle vehicle = findVehicle(vehicleId);
-        if (vehicle.getStatus() == VehicleStatus.WRITTEN_OFF) {
-            throw new IllegalStateException("Автомобиль уже списан");
+        if (!tripId.equals(vehicle.getInspectionTripId()))
+            throw new IllegalStateException("Автомобиль не ожидает осмотра по этому рейсу");
+        var now = LocalDateTime.now(Driver.FLEET_ZONE);
+        checkAfterLastTrip(vehicle, now);
+        String result = passed ? "Исправен" : "Неисправность — " + requireDescription(note);
+        vehicle.setInspectionTripId(null);
+        if (passed && !vehicle.serviceDueOn(now.toLocalDate())) vehicle.setStatus(VehicleStatus.AVAILABLE);
+        return maintenanceRepo.save(new MaintenanceRecord(vehicle, now,
+                "[Осмотр] " + mechanic + " · рейс № " + tripId + " · " + result));
+    }
+
+    public int serviceInterval() {
+        var settings = entityManager.find(ServiceSettings.class, 1L);
+        return (settings == null ? new ServiceSettings() : settings).getIntervalMonths();
+    }
+
+    @Transactional
+    public ServiceSettings changeInterval(int months) {
+        var settings = entityManager.find(ServiceSettings.class, 1L);
+        if (settings == null) {
+            settings = new ServiceSettings();
+            entityManager.persist(settings);
         }
-        reason = requireDescription(reason);
-        if (vehicle.getStatus() == VehicleStatus.IN_USE) {
-            closeTrip(activeTrip(vehicle), time, reason, VehicleStatus.WRITTEN_OFF);
-        } else {
-            checkAfterLastTrip(vehicle, time);
-            vehicle.setStatus(VehicleStatus.WRITTEN_OFF);
-        }
-        return maintenanceRepo.save(new MaintenanceRecord(vehicle, time, "[Списание] " + reason));
+        settings.setIntervalMonths(months);
+        return settings;
+    }
+
+    @Transactional
+    public MaintenanceRecord planService(Long vehicleId, java.time.LocalDate due) {
+        Vehicle vehicle = findVehicle(vehicleId);
+        var now = LocalDateTime.now(Driver.FLEET_ZONE);
+        if (vehicle.getStatus() != VehicleStatus.AVAILABLE || due.isBefore(now.toLocalDate()))
+            throw new IllegalArgumentException("Выберите готовую машину и дату не раньше сегодняшней");
+        vehicle.setServiceDue(due);
+        return maintenanceRepo.save(new MaintenanceRecord(vehicle, now, "[План ТО] " + due));
+    }
+
+    @Transactional
+    public Trip confirmDriverReturn(Long tripId, String method) {
+        Trip trip = tripRepo.findById(tripId).orElseThrow(() -> new IllegalArgumentException("Рейс не найден"));
+        trip.confirmReturn(method, LocalDateTime.now(Driver.FLEET_ZONE));
+        return trip;
+    }
+
+    @Transactional
+    public MaintenanceRecord recommendWriteOff(Long vehicleId, String reason, String mechanic) {
+        Vehicle vehicle = findVehicle(vehicleId);
+        LocalDateTime time = LocalDateTime.now(Driver.FLEET_ZONE);
+        if (vehicle.getStatus() != VehicleStatus.UNDER_MAINTENANCE || time.isBefore(vehicle.getMaintenanceStartedAt()))
+            throw new IllegalStateException("Заключение доступно только после начала ТО");
+        MaintenanceRecord record = maintenanceRepo.save(new MaintenanceRecord(vehicle, time,
+                "[Рекомендация списать] " + mechanic + " — " + requireDescription(reason)));
+        vehicle.setRecommendationId(record.getId());
+        return record;
+    }
+
+    @Transactional
+    public MaintenanceRecord decideWriteOff(Long vehicleId, Long recommendationId, boolean approve, String dispatcher) {
+        Vehicle vehicle = findVehicle(vehicleId);
+        if (vehicle.getStatus() != VehicleStatus.WRITE_OFF_PENDING
+                || !vehicle.getRecommendationId().equals(recommendationId))
+            throw new IllegalStateException("Нет действующего заключения механика. Обновите страницу");
+        if (approve && plans.existsByVehicleId(vehicleId))
+            throw new IllegalStateException("Перед списанием отмените назначения этой машины в графике");
+        vehicle.setRecommendationId(null);
+        // Rejection preserves the original inspection start and returns the vehicle to maintenance.
+        if (approve) vehicle.setStatus(VehicleStatus.WRITTEN_OFF);
+        String event = approve ? "[Списание] " : "[Возврат на ТО] ";
+        return maintenanceRepo.save(new MaintenanceRecord(vehicle, LocalDateTime.now(Driver.FLEET_ZONE),
+                event + dispatcher + " · заключение № " + recommendationId));
     }
 
     private Vehicle findVehicle(Long vehicleId) {

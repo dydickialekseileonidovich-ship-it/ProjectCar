@@ -50,6 +50,7 @@ public class FleetController {
     @GetMapping("/dashboard")
     public Map<String, Object> getDashboard() {
         Map<String, Object> data = new LinkedHashMap<>();
+        data.put("serviceInterval", fleetService.serviceInterval());
         data.put("shipments", shipments.findAll());
         data.put("drivers", driverRepo.findAll());
         data.put("vehicles", vehicleRepo.findAll());
@@ -68,8 +69,8 @@ public class FleetController {
     public Shipment createShipment(@RequestBody Map<String,String> payload) {
         Shipment order = new Shipment(payload.get("customer"), payload.get("origin"),
                 payload.get("destination"), payload.get("cargo"), parseTime(payload.get("due")));
-        order.classify(payload.get("cargoClass"), payload.get("unNumber"), payload.get("carriageMode"));
-        order.requireVehicleType(payload.get("requiredVehicleType"));
+        if (!Set.of("customer", "origin", "destination", "cargo", "due").containsAll(payload.keySet()))
+            throw new IllegalArgumentException("Заявка содержит неподдерживаемые параметры");
         return shipments.save(order);
     }
 
@@ -133,7 +134,7 @@ public class FleetController {
     }
 
     /**
-     * Проведение обязательного ТО после рейса (только ПН–ПТ с 08:00 до 17:00).
+     * Работы в пути и на базе. Полное ТО доступно в будни с 08:00 до 17:00.
      */
     @PostMapping("/maintenance")
     public MaintenanceRecord performMaintenance(@RequestBody Map<String, String> payload) {
@@ -143,22 +144,6 @@ public class FleetController {
         String action = payload.get("action");
         return fleetService.performMaintenance(vehicleId, description, time,
                 action == null ? null : MaintenanceAction.valueOf(action));
-    }
-
-    @PostMapping("/drivers/{id}/cargo-permit")
-    @org.springframework.transaction.annotation.Transactional
-    public Driver driverPermit(@PathVariable Long id, @RequestBody Map<String,String> payload) {
-        Driver driver = driverRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Водитель не найден"));
-        driver.setCargoPermit(CargoPermit.from(payload));
-        return driver;
-    }
-
-    @PostMapping("/vehicles/{id}/cargo-permit")
-    @org.springframework.transaction.annotation.Transactional
-    public Vehicle vehiclePermit(@PathVariable Long id, @RequestBody Map<String,String> payload) {
-        Vehicle vehicle = vehicleRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Автомобиль не найден"));
-        vehicle.setCargoPermit(CargoPermit.from(payload));
-        return vehicle;
     }
 
     @PostMapping("/drivers/{driverId}/availability")
@@ -171,9 +156,58 @@ public class FleetController {
                 parseTime(payload.get("until")));
     }
 
+    @PostMapping("/trips/{id}/driver-return")
+    public Trip driverReturn(@PathVariable Long id, @RequestBody Map<String, String> payload) {
+        return fleetService.confirmDriverReturn(id, payload.get("method"));
+    }
+
+    @PostMapping("/trips/{id}/tow")
+    public MaintenanceRecord confirmTow(@PathVariable Long id) { return fleetService.confirmTow(id); }
+
+    @PostMapping("/settings/service-interval")
+    public ServiceSettings interval(@RequestBody Map<String,String> payload) {
+        return fleetService.changeInterval(Integer.parseInt(payload.get("months")));
+    }
+
+    @PostMapping("/vehicles/{id}/service-date")
+    public MaintenanceRecord planService(@PathVariable Long id, @RequestBody Map<String,String> payload) {
+        try {
+            return fleetService.planService(id, java.time.LocalDate.parse(payload.getOrDefault("due", "")));
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new IllegalArgumentException("Укажите дату ТО");
+        }
+    }
+
+    @PostMapping("/mechanic/vehicles/{id}/inspection")
+    public MaintenanceRecord inspect(@PathVariable Long id, @RequestBody Map<String,String> payload,
+                                     java.security.Principal mechanic) {
+        String result = payload.get("result");
+        if (!"PASS".equals(result) && !"DEFECT".equals(result))
+            throw new IllegalArgumentException("Укажите результат осмотра");
+        return fleetService.inspect(id, Long.valueOf(payload.get("tripId")), "PASS".equals(result),
+                payload.get("note"), mechanic.getName());
+    }
+
+    @GetMapping("/mechanic/vehicles")
+    public List<Vehicle> inspections() {
+        return vehicleRepo.findAll().stream()
+                .filter(v -> v.getStatus() == VehicleStatus.UNDER_MAINTENANCE || v.getStatus() == VehicleStatus.WAITING_INSPECTION).toList();
+    }
+
+    @PostMapping("/mechanic/vehicles/{vehicleId}/recommend")
+    public MaintenanceRecord recommend(@PathVariable Long vehicleId, @RequestBody Map<String, String> payload,
+                                       java.security.Principal mechanic) {
+        return fleetService.recommendWriteOff(vehicleId, payload.get("reason"), mechanic.getName());
+    }
+
     @PostMapping("/vehicles/{vehicleId}/write-off")
-    public MaintenanceRecord writeOffVehicle(@PathVariable Long vehicleId, @RequestBody Map<String, String> payload) {
-        return fleetService.writeOffVehicle(vehicleId, payload.get("reason"), parseTime(payload.get("time")));
+    public MaintenanceRecord decideWriteOff(@PathVariable Long vehicleId, @RequestBody Map<String, String> payload,
+                                            java.security.Principal dispatcher) {
+        String decision = payload.get("decision");
+        if (!"APPROVE".equals(decision) && !"REJECT".equals(decision))
+            throw new IllegalArgumentException("Подтвердите списание или верните машину на ТО");
+        return fleetService.decideWriteOff(vehicleId, Long.valueOf(payload.get("recommendationId")),
+                "APPROVE".equals(decision), dispatcher.getName());
     }
 
     private LocalDateTime parseTime(String value) {
@@ -203,9 +237,9 @@ public class FleetController {
         Set<VehicleCategory> categories = new HashSet<>();
         if (fullName == null || fullName.isBlank() || fullName.strip().length() > 255 || rawCats == null || rawCats.isEmpty())
             throw new IllegalArgumentException("Укажите ФИО и категории прав");
-        for (String c : rawCats) {
-            categories.add(VehicleCategory.valueOf(c));
-        }
+        if (!rawCats.equals(List.of("TRUCK")))
+            throw new IllegalArgumentException("Для регистрации подтвердите права категории C");
+        categories.add(VehicleCategory.TRUCK);
         return driverRepo.save(new Driver(fullName.strip(), categories));
     }
 
@@ -219,8 +253,12 @@ public class FleetController {
         if (licensePlate == null || licensePlate.isBlank() || licensePlate.length() > 255 ||
                 model == null || model.isBlank() || model.length() > 255)
             throw new IllegalArgumentException("Укажите госномер и модель автомобиля");
-        VehicleCategory category = VehicleCategory.valueOf(payload.getOrDefault("category", ""));
-        return vehicleRepo.save(new Vehicle(licensePlate.strip().toUpperCase(Locale.ROOT), model.strip(), category));
+        if (!"TRUCK".equals(payload.getOrDefault("category", "TRUCK")))
+            throw new IllegalArgumentException("Доступны только грузовые автомобили категории C");
+        VehicleCategory category = VehicleCategory.TRUCK;
+        Vehicle vehicle = new Vehicle(licensePlate.strip().toUpperCase(Locale.ROOT), model.strip(), category);
+        vehicle.setServiceDue(java.time.LocalDate.now(Driver.FLEET_ZONE).plusMonths(fleetService.serviceInterval()));
+        return vehicleRepo.save(vehicle);
     }
 
     /**

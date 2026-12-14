@@ -64,7 +64,8 @@ public class ScheduleService {
         trips.findByVehicleIdAndEndTimeIsNull(vehicleId).ifPresent(t -> checkActive(t, start));
         if (driver.getCurrentAbsence() != null && start.isBefore(driver.getUnavailableUntil()))
             throw new IllegalStateException("Водитель будет отсутствовать");
-        if (!driver.getCategories().contains(vehicle.getCategory()) || vehicle.getStatus() == VehicleStatus.WRITTEN_OFF)
+        if (vehicle.getCategory() != VehicleCategory.TRUCK || !driver.getCategories().contains(vehicle.getCategory()) || vehicle.getStatus() == VehicleStatus.WRITTEN_OFF
+                || vehicle.getStatus() == VehicleStatus.AWAITING_TOW || vehicle.getStatus() == VehicleStatus.WRITE_OFF_PENDING)
             throw new IllegalStateException("Проверьте категорию водителя и статус машины");
         TripPlan plan = plans.save(new TripPlan(driver, vehicle, start, end));
         if (shipmentId != null) lock(Shipment.class, shipmentId).reserve(plan);

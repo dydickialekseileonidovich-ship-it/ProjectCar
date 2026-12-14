@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Автолиния · Осмотр автомобилей</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf1e8;color:#21352a;font:16px/1.5 system-ui,sans-serif}
+header{background:#21352a;color:white;padding:16px 6%;display:flex;align-items:center;justify-content:space-between}
+main{width:min(640px,92%);margin:6vh auto;background:white;border:1px solid #d5ddcf;border-radius:14px;padding:clamp(18px,4vw,36px)}
+h1{font-size:clamp(22px,5vw,30px);margin:0}label{display:block;font-weight:600;margin:18px 0 6px}
+select,textarea,button{padding:12px;border:1px solid #aeb9aa;border-radius:6px;font:inherit}
+select,textarea{width:100%}button{background:#354d30;color:white;cursor:pointer;font-weight:600}
+button:disabled{opacity:.55;cursor:default}#reload,header button{background:#e8eedf;color:#2d492e}
+#status{overflow-wrap:anywhere}form div{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+</style>
+</head>
+<body>
+<header><strong>Автолиния · Механик</strong><button id="logout">Выйти</button></header>
+<main>
+<h1>Осмотр после рейса</h1>
+<p>Проверьте состояние машины и замечания водителя. Если есть неисправность, опишите её и направьте машину на ТО.</p>
+<form id="inspection">
+<label for="returned">Вернулись на базу</label>
+<select id="returned" required></select>
+<label for="note">Что нужно исправить</label>
+<textarea id="note" rows="2" maxlength="1000"></textarea>
+<div><button value="PASS">Исправен</button><button value="DEFECT">Направить на ТО</button></div>
+</form>
+<p id="inspectionStatus" role="status"></p>
+<hr>
+<h2>Рекомендация о списании</h2>
+<p>Здесь только машины на ТО. Если машину нужно списать, укажите причину. До решения диспетчера выезд заблокирован.</p>
+<form id="review">
+<label for="vehicle">Автомобиль на ТО</label>
+<select id="vehicle" required></select>
+<label for="reason">Причина списания</label>
+<textarea id="reason" rows="4" required maxlength="1000" placeholder="Укажите результат осмотра"></textarea>
+<div><button id="send" disabled>Передать диспетчеру</button><button type="button" id="reload">Обновить</button></div>
+</form>
+<p id="status" role="status"></p>
+</main>
+<script>
+const field = id => document.getElementById(id);
+async function request(path, body) {
+    const options = {};
+    if (body) {
+        const csrf = await (await fetch('/auth/csrf')).json();
+        options.method = 'POST';
+        options.headers = {'Content-Type':'application/json','X-CSRF-TOKEN':csrf.token};
+        options.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, options);
+    if (response.status === 401 || path === '/logout' && response.ok) {
+        location.replace('/login.html');
+        return;
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Обновите страницу');
+    return data;
+}
+async function load() {
+    try {
+        const list = await request('/api/mechanic/vehicles');
+        const returned = list.filter(v => v.status === 'WAITING_INSPECTION')
+            .map(v => new Option(v.model + ' · ' + v.licensePlate, v.id + '/' + v.inspectionTripId));
+        field('returned').replaceChildren(new Option(returned.length ? 'Выберите автомобиль' : 'Нет машин для осмотра',''), ...returned);
+        field('note').value = '';
+        const items = list.filter(v => v.status === 'UNDER_MAINTENANCE').map(v => new Option(v.model + ' · ' + v.licensePlate, v.id));
+        field('vehicle').replaceChildren(new Option(items.length ? 'Выберите автомобиль' : 'Нет машин на ТО',''), ...items);
+        field('reason').value = '';
+        field('send').disabled = !items.length;
+    } catch (e) { field('status').textContent = e.message; }
+}
+field('returned').onchange = () => { field('note').value = ''; field('inspectionStatus').textContent = ''; };
+field('inspection').onsubmit = async event => {
+    event.preventDefault();
+    const [id, tripId] = field('returned').value.split('/');
+    const note = field('note').value.trim();
+    const result = event.submitter?.value;
+    if (result === 'PASS' && note) {
+        field('inspectionStatus').textContent = 'Есть замечания. Выберите «Направить на ТО» или очистите описание.';
+        return;
+    }
+    try {
+        const record = await request('/api/mechanic/vehicles/' + id + '/inspection', {tripId, note, result});
+        field('inspectionStatus').textContent = record.vehicle.status === 'AVAILABLE'
+            ? 'Машина готова к выезду.' : 'Машина направлена на ТО.';
+        await load();
+    } catch (e) { field('inspectionStatus').textContent = e.message; }
+};
+field('reload').onclick = load;
+field('logout').onclick = () => request('/logout', {});
+field('vehicle').onchange = () => { field('reason').value = ''; field('status').textContent = ''; };
+field('review').onsubmit = async event => {
+    event.preventDefault();
+    field('send').disabled = true;
+    try {
+        await request('/api/mechanic/vehicles/' + field('vehicle').value + '/recommend', {reason:field('reason').value});
+        field('status').textContent = 'Заключение передано диспетчеру.';
+        await load();
+    } catch (e) {
+        field('status').textContent = e.message;
+        field('send').disabled = false;
+    }
+};
+load();
+</script>
+</body>
+</html>

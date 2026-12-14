@@ -16,21 +16,28 @@ import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 @Configuration
 public class FleetSecurity {
     @Bean
-    UserDetailsService administrators(@Value("${fleet.admin.password:1}") String password) {
-        String hash = new BCryptPasswordEncoder().encode(password);
-        return new InMemoryUserDetailsManager(User.withUsername("администратор")
-                .password("{bcrypt}" + hash).roles("ADMIN").build());
+    UserDetailsService accounts(@Value("${fleet.admin.password:1}") String password,
+                                @Value("${fleet.mechanic.password:2}") String mechanicPassword) {
+        var encoder = new BCryptPasswordEncoder();
+        return new InMemoryUserDetailsManager(
+                User.withUsername("администратор").password("{bcrypt}" + encoder.encode(password)).roles("ADMIN").build(),
+                User.withUsername("механик").password("{bcrypt}" + encoder.encode(mechanicPassword)).roles("MECHANIC").build());
     }
 
     @Bean
     SecurityFilterChain access(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(auth -> auth
                         .requestMatchers("/login.html", "/auth/csrf").permitAll()
+                        .requestMatchers("/mechanic.html", "/api/mechanic/**").hasRole("MECHANIC")
                         .anyRequest().hasRole("ADMIN"))
                 .exceptionHandling(errors -> errors.defaultAuthenticationEntryPointFor(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), new AntPathRequestMatcher("/api/**")))
                 .formLogin(form -> form.loginPage("/login.html").loginProcessingUrl("/login")
-                        .defaultSuccessUrl("/", true).failureUrl("/login.html?error").permitAll())
+                        .successHandler((request, response, auth) -> {
+                            boolean mechanic = auth.getAuthorities().stream()
+                                    .anyMatch(a -> a.getAuthority().equals("ROLE_MECHANIC"));
+                            response.sendRedirect(mechanic ? "/mechanic.html" : "/");
+                        }).failureUrl("/login.html?error").permitAll())
                 .logout(logout -> logout.logoutSuccessUrl("/login.html").deleteCookies("JSESSIONID"))
                 .build();
     }

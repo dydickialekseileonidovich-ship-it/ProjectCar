@@ -36,6 +36,20 @@ public class Trip {
 
     @Column(length = 1000)
     private String endReason;
+    private String returnMethod;
+    private LocalDateTime driverReturnedAt;
+
+    public String getReturnMethod() { return returnMethod; }
+    public LocalDateTime getDriverReturnedAt() { return driverReturnedAt; }
+    public void confirmReturn(String method, LocalDateTime time) {
+        if (endReason == null || !id.equals(driver.getReturnTripId()) || time.isBefore(endTime))
+            throw new IllegalStateException("Проверьте время поломки и статус водителя");
+        if (method == null || method.isBlank() || method.strip().length() > 255)
+            throw new IllegalArgumentException("Укажите способ возвращения водителя");
+        returnMethod = method.strip();
+        driverReturnedAt = time;
+        driver.setReturnTripId(null);
+    }
 
     public Trip() {}
 

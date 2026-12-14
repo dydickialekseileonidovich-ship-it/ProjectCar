@@ -37,15 +37,18 @@ public class FleetApplication {
             LocalDateTime now = LocalDateTime.now(Driver.FLEET_ZONE).withSecond(0).withNano(0);
             Driver driver = driverRepo.save(new Driver("Андрей Ковалёв", Set.of(VehicleCategory.TRUCK)));
             Driver relief = driverRepo.save(new Driver("Ольга Миронова", Set.of(VehicleCategory.TRUCK)));
-            driverRepo.save(new Driver("Сергей Новик", Set.of(VehicleCategory.TRUCK, VehicleCategory.CAR)));
-            Vehicle tractor = vehicleRepo.save(new Vehicle("АВ 4821-7", "МАЗ 5440", VehicleCategory.TRUCK));
+            driverRepo.save(new Driver("Сергей Новик", Set.of(VehicleCategory.TRUCK)));
+            Vehicle truck = vehicleRepo.save(new Vehicle("АВ 4821-7", "МАЗ 5340", VehicleCategory.TRUCK));
             Vehicle van = vehicleRepo.save(new Vehicle("АМ 7310-7", "MAN TGL", VehicleCategory.TRUCK));
-            vehicleRepo.save(new Vehicle("АС 2064-7", "Volvo FH", VehicleCategory.TRUCK));
+            vehicleRepo.save(new Vehicle("АС 2064-7", "Volvo FL", VehicleCategory.TRUCK));
 
+            for (Vehicle vehicle : vehicleRepo.findAll()) {
+                vehicle.setServiceDue(now.toLocalDate().plusMonths(fleetService.serviceInterval()));
+            }
             Trip previous = fleetService.startTrip(relief.getId(), van.getId(), now.minusHours(6));
             fleetService.finishTrip(previous.getId(), now.minusHours(2));
             fleetService.setDriverAbsence(relief.getId(), DriverAbsence.REST, now.plusHours(6));
-            Trip active = fleetService.startTrip(driver.getId(), tractor.getId(), now.minusHours(1));
+            Trip active = fleetService.startTrip(driver.getId(), truck.getId(), now.minusHours(1));
             Shipment shipment = new Shipment("Склад Восточный", "Минск", "Брест", "Паллеты с упаковкой", now.plusHours(4));
             shipment.dispatch(active);
             shipments.save(shipment);
