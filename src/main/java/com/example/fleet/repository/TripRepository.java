@@ -9,6 +9,7 @@ import java.util.Optional;
  * Репозиторий для работы с таблицей рейсов ("trips").
  */
 public interface TripRepository extends JpaRepository<Trip, Long> {
+    Optional<Trip> findByDriverIdAndEndTimeIsNull(Long driverId);
     Optional<Trip> findByVehicleIdAndEndTimeIsNull(Long vehicleId);
     Optional<Trip> findFirstByVehicleIdAndEndTimeIsNotNullOrderByEndTimeDesc(Long vehicleId);
 }

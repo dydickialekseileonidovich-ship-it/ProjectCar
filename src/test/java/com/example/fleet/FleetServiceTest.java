@@ -199,4 +199,71 @@ public class FleetServiceTest {
         assertThrows(IllegalStateException.class, () -> fleetService.performMaintenance(truck.getId(),
                 "Повтор", start.plusHours(4), MaintenanceAction.CONFIRM_SERVICE));
     }
+
+    @Autowired private com.example.fleet.service.ScheduleService schedule;
+    @Autowired private ShipmentRepository shipments;
+    @Autowired private TripPlanRepository plans;
+
+    private LocalDateTime minute() {
+        return LocalDateTime.now(Driver.FLEET_ZONE).withSecond(0).withNano(0);
+    }
+
+    @Test
+    void busyDriverCanReserveAfterReturnAndCancelWithoutEndingTrip() {
+        var now = minute();
+        var order = shipments.save(new Shipment("Компания", "Минск", "Брест", "Товар", now.plusDays(2)));
+        var trip = schedule.start(driver.getId(), truck.getId(), null, now, null);
+        schedule.setReturn(trip.getId(), now.plusHours(3));
+        var plan = schedule.reserve(driver.getId(), truck.getId(), order.getId(), now.plusHours(3), now.plusHours(6));
+        assertEquals("PLANNED", order.getStatus());
+        assertTrue(driver.isBusy());
+        assertEquals(VehicleStatus.IN_USE, truck.getStatus());
+        schedule.cancel(plan.getId());
+        assertEquals("OPEN", order.getStatus());
+        assertNull(trip.getEndTime());
+        assertTrue(plans.findById(plan.getId()).isEmpty());
+    }
+
+    @Test
+    void rejectOverlappingActiveDriverEvenWithAnotherVehicle() {
+        var now = minute();
+        var other = vehicleRepo.save(new Vehicle("AA1111", "DAF", VehicleCategory.TRUCK));
+        schedule.start(driver.getId(), truck.getId(), null, now, now.plusHours(2));
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(driver.getId(), other.getId(),
+                null, now.plusHours(1), now.plusHours(3)));
+    }
+
+    @Test
+    void rejectOverlappingVehicleEvenWithAnotherDriver() {
+        var now = minute();
+        var other = driverRepo.save(new Driver("Второй", Set.of(VehicleCategory.TRUCK)));
+        schedule.reserve(driver.getId(), truck.getId(), null, now.plusHours(2), now.plusHours(5));
+        assertFalse(driver.isBusy());
+        assertEquals(VehicleStatus.AVAILABLE, truck.getStatus());
+        assertThrows(IllegalStateException.class, () -> schedule.reserve(other.getId(), truck.getId(),
+                null, now.plusHours(1), now.plusHours(3)));
+    }
+
+    @Test
+    void dispatchConvertsPlanToActualTrip() {
+        var now = minute();
+        var order = shipments.save(new Shipment("Компания", "Минск", "Брест", "Товар", now.plusDays(2)));
+        var plan = plans.save(new TripPlan(driver, truck, now.minusHours(1), now.plusHours(4)));
+        order.reserve(plan);
+        var actual = schedule.depart(plan.getId());
+        assertEquals("IN_TRANSIT", order.getStatus());
+        assertEquals(actual.getId(), order.getTripId());
+        assertNull(order.getPlanId());
+        assertEquals(plan.getExpectedEnd(), actual.getExpectedEnd());
+        assertTrue(driver.isBusy());
+        assertTrue(plans.findById(plan.getId()).isEmpty());
+    }
+
+    @Test
+    void delayedDriverCannotActuallyDepartTwice() {
+        var now = minute();
+        fleetService.startTrip(driver.getId(), truck.getId(), now.minusHours(2));
+        var plan = plans.save(new TripPlan(driver, truck, now.minusHours(1), now.plusHours(4)));
+        assertThrows(IllegalStateException.class, () -> schedule.depart(plan.getId()));
+    }
 }

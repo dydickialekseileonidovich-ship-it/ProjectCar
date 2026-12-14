@@ -29,6 +29,10 @@ public class Trip {
 
     // Дата и время завершения рейса (пока рейс не завершен, значение равно null)
     private LocalDateTime endTime;
+    private LocalDateTime expectedEnd;
+
+    public LocalDateTime getExpectedEnd() { return expectedEnd; }
+    public void setExpectedEnd(LocalDateTime expectedEnd) { this.expectedEnd = expectedEnd; }
 
     @Column(length = 1000)
     private String endReason;

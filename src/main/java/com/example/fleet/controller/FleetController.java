@@ -3,6 +3,7 @@ package com.example.fleet.controller;
 import com.example.fleet.model.*;
 import com.example.fleet.repository.*;
 import com.example.fleet.service.FleetService;
+import com.example.fleet.service.ScheduleService;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -25,11 +26,16 @@ public class FleetController {
     private final TripRepository tripRepo;
     private final MaintenanceRepository maintenanceRepo;
 
-    public FleetController(ShipmentRepository shipments, FleetService fleetService,
+    private final ScheduleService schedule;
+    private final TripPlanRepository plans;
+
+    public FleetController(ScheduleService schedule, TripPlanRepository plans, ShipmentRepository shipments, FleetService fleetService,
                            DriverRepository driverRepo,
                            VehicleRepository vehicleRepo,
                            TripRepository tripRepo,
                            MaintenanceRepository maintenanceRepo) {
+        this.schedule = schedule;
+        this.plans = plans;
         this.shipments = shipments;
         this.fleetService = fleetService;
         this.driverRepo = driverRepo;
@@ -47,6 +53,7 @@ public class FleetController {
         data.put("shipments", shipments.findAll());
         data.put("drivers", driverRepo.findAll());
         data.put("vehicles", vehicleRepo.findAll());
+        data.put("plans", plans.findAll());
         data.put("trips", tripRepo.findAll());
         data.put("maintenances", maintenanceRepo.findAll());
         data.put("driverHoursReport", fleetService.getDriverWorkHoursReport());
@@ -86,17 +93,34 @@ public class FleetController {
         return shipments.findById(id).orElseThrow(() -> new IllegalArgumentException("Заявка не найдена"));
     }
 
+    private Long shipmentId(Map<String, String> payload) {
+        String id = payload.get("shipmentId");
+        return id == null || id.isBlank() ? null : Long.valueOf(id);
+    }
+
     @PostMapping("/trips/start")
-    @org.springframework.transaction.annotation.Transactional
     public Trip startTrip(@RequestBody Map<String, String> payload) {
-        Long driverId = Long.valueOf(payload.getOrDefault("driverId", ""));
-        Long vehicleId = Long.valueOf(payload.getOrDefault("vehicleId", ""));
-        LocalDateTime startTime = parseTime(payload.get("startTime"));
-        String reference = payload.get("shipmentId");
-        Shipment shipment = reference == null || reference.isBlank() ? null : shipment(Long.valueOf(reference));
-        Trip trip = fleetService.startTrip(driverId, vehicleId, startTime);
-        if (shipment != null) shipment.dispatch(trip);
-        return trip;
+        String end = payload.get("expectedEnd");
+        return schedule.start(Long.valueOf(payload.get("driverId")), Long.valueOf(payload.get("vehicleId")),
+                shipmentId(payload), parseTime(payload.get("startTime")),
+                end == null || end.isBlank() ? null : parseTime(end));
+    }
+
+    @PostMapping("/plans")
+    public TripPlan reserve(@RequestBody Map<String, String> payload) {
+        return schedule.reserve(Long.valueOf(payload.get("driverId")), Long.valueOf(payload.get("vehicleId")),
+                shipmentId(payload), parseTime(payload.get("startTime")), parseTime(payload.get("expectedEnd")));
+    }
+
+    @PostMapping("/plans/{id}/depart")
+    public Trip depart(@PathVariable Long id) { return schedule.depart(id); }
+
+    @PostMapping("/plans/{id}/cancel")
+    public TripPlan cancelPlan(@PathVariable Long id) { return schedule.cancel(id); }
+
+    @PostMapping("/trips/{id}/return-time")
+    public Trip estimate(@PathVariable Long id, @RequestBody Map<String, String> payload) {
+        return schedule.setReturn(id, parseTime(payload.get("expectedEnd")));
     }
 
     /**

@@ -23,6 +23,16 @@ public class Shipment {
     @OneToOne
     @JoinColumn(unique = true)
     private Trip trip;
+    @OneToOne
+    private TripPlan plan;
+
+    public Long getPlanId() { return plan == null ? null : plan.getId(); }
+    public void reserve(TripPlan plan) {
+        requireOpen();
+        checkPermit(plan.getDriver(), plan.getVehicle(), plan.getStartTime());
+        this.plan = plan;
+    }
+    public void releasePlan() { plan = null; }
 
     protected Shipment() {}
 
@@ -42,7 +52,7 @@ public class Shipment {
     }
 
     public void requireOpen() {
-        if (trip != null || cancelled) throw new IllegalStateException("Заявка уже обработана");
+        if (trip != null || plan != null || cancelled) throw new IllegalStateException("Заявка уже обработана");
     }
 
     public void classify(String cargoClass, String unNumber, String mode) {
@@ -73,17 +83,21 @@ public class Shipment {
 
     public void dispatch(Trip trip) {
         requireOpen();
+        checkPermit(trip.getDriver(), trip.getVehicle(), trip.getStartTime());
+        this.trip = trip;
+    }
+
+    private void checkPermit(Driver assignedDriver, Vehicle assignedVehicle, LocalDateTime start) {
         if (cargoClass != null) {
-            var date = trip.getStartTime().toLocalDate();
-            CargoPermit driver = trip.getDriver().getCargoPermit();
-            CargoPermit vehicle = trip.getVehicle().getCargoPermit();
+            var date = start.toLocalDate();
+            CargoPermit driver = assignedDriver.getCargoPermit();
+            CargoPermit vehicle = assignedVehicle.getCargoPermit();
             if (driver == null || !driver.covers(cargoClass, carriageMode, date))
                 throw new IllegalStateException("Нет действующего допуска водителя для этого груза и способа перевозки");
             if (vehicle == null || !vehicle.covers(cargoClass, carriageMode, date)
                     || (requiredVehicleType != null && !requiredVehicleType.equals(vehicle.getVehicleType())))
                 throw new IllegalStateException("Нет действующего допуска автомобиля для этого груза и способа перевозки");
         }
-        this.trip = trip;
     }
 
     public void cancel() {
@@ -101,6 +115,7 @@ public class Shipment {
     public String getStatus() {
         if (delivered) return "DELIVERED";
         if (cancelled) return "CANCELLED";
+        if (plan != null) return "PLANNED";
         if (trip == null) return "OPEN";
         if (trip.getEndTime() == null) return "IN_TRANSIT";
         return trip.getEndReason() == null ? "AWAITING_CONFIRMATION" : "INTERRUPTED";

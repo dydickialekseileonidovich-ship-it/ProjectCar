@@ -5,6 +5,12 @@
 ```mermaid
 classDiagram
     FleetController --> FleetService
+    FleetController --> ScheduleService
+    ScheduleService --> FleetService
+    ScheduleService --> TripPlan
+    TripPlan --> Driver
+    TripPlan --> Vehicle
+    Shipment --> TripPlan
     FleetController --> Shipment
     FleetService --> Trip
     FleetService --> MaintenanceRecord
@@ -25,7 +31,12 @@ classDiagram
         LocalDateTime maintenanceStartedAt
         getStatus()
     }
+    class TripPlan {
+        LocalDateTime startTime
+        LocalDateTime expectedEnd
+    }
     class Trip {
+        LocalDateTime expectedEnd
         LocalDateTime startTime
         LocalDateTime endTime
         String endReason
@@ -40,6 +51,8 @@ classDiagram
         String carriageMode
         String requiredVehicleType
         LocalDateTime due
+        reserve()
+        releasePlan()
         dispatch()
         cancel()
         confirmDelivery()
@@ -56,6 +69,9 @@ erDiagram
     DRIVERS ||--o{ TRIPS : drives
     VEHICLES ||--o{ TRIPS : assigned
     VEHICLES ||--o{ MAINTENANCE_RECORDS : history
+    DRIVERS ||--o{ TRIP_PLANS : reserves
+    VEHICLES ||--o{ TRIP_PLANS : scheduled
+    TRIP_PLANS |o--o| SHIPMENT : books
     TRIPS |o--o| SHIPMENT : fulfills
 ```
 
@@ -84,10 +100,37 @@ stateDiagram-v2
 stateDiagram-v2
     [*] --> OPEN
     OPEN --> CANCELLED : Отмена диспетчером
-    OPEN --> IN_TRANSIT : Назначен рейс
+    OPEN --> PLANNED : Бронирование
+    PLANNED --> OPEN : Отмена плана
+    PLANNED --> IN_TRANSIT : Фактический выезд
+    OPEN --> IN_TRANSIT : Немедленный выезд
     IN_TRANSIT --> INTERRUPTED : Поломка с остановкой или списание
     IN_TRANSIT --> AWAITING_CONFIRMATION : Штатный возврат
     AWAITING_CONFIRMATION --> DELIVERED : Подтверждение доставки
+```
+
+## Планирование следующего рейса
+
+```mermaid
+sequenceDiagram
+    actor D as Диспетчер
+    participant S as График
+    participant F as Автопарк
+    D->>S: Уточнить возврат текущего рейса
+    D->>S: Выбрать интервал, водителя и машину
+    S->>S: Проверить пересечения, отсутствие, права и допуски
+    alt Интервал доступен
+        S-->>D: План сохранён
+        D->>S: Подтвердить выезд в плановое время
+        S->>F: Проверить готовность и начать рейс
+        alt Водитель занят, машина не готова или нет допуска
+            F-->>D: Отказ, план сохранён
+        else Выезд разрешён
+            F-->>D: Рейс начат, план снят
+        end
+    else Есть конфликт
+        S-->>D: Выбрать другой интервал или экипаж
+    end
 ```
 
 ## Штатный возврат и последующие действия
@@ -123,7 +166,7 @@ flowchart TD
     D -->|Нет| X
     D -->|Да| E{Выбрана заявка?}
     E -->|Нет| F[Начать служебный рейс]
-    E -->|Да| G{Заявка открыта?}
+    E -->|Да| G{Заявка открыта или связана с этим планом?}
     G -->|Нет| X
     G -->|Да| I{Опасный груз?}
     I -->|Нет| H[Начать рейс по заявке]

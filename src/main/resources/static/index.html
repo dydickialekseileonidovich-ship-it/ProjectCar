@@ -202,12 +202,21 @@
         .shift-row small{display:block;color:#566353;margin-top:4px}.shift-row button{width:auto;white-space:nowrap;background:#e8eedf;color:#2d492e}
         @media(max-width:900px){.container{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto;padding:14px 18px}.brand{font-size:19px}aside nav{display:flex;flex-wrap:wrap;margin:12px 0 0}.base{position:absolute;top:14px;right:18px;border:0;padding:0}.base strong{margin:0}.shift-grid{grid-template-columns:1fr}main{padding-top:22px}}
         @media(max-width:520px){header{align-items:flex-start}.header-meta{max-width:104px;font-size:11px}.summary{gap:7px}.summary a{padding:13px}aside nav a{padding:7px 9px;font-size:13px}}
+        #roster .shift-row{flex-wrap:wrap}
+        #roster .shift-row>div:first-child{flex:1 1 270px;overflow-wrap:anywhere}
+        #roster .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        #roster .actions>*{margin:0;width:auto;max-width:100%}
+        #roster .depart{background:#34553c;color:white}
+        #roster small{line-height:1.6;font-size:14px}
+        .schedule-filter{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+        .schedule-filter label{flex:1 1 200px;min-width:0}
+        #scheduleHint{display:block;color:#546450;line-height:1.5;margin:8px 0}
     </style>
 </head>
 <body>
 <div class="container">
     <aside><div class="brand"><b aria-hidden="true">А</b><div>Автолиния<small>Грузовой автопарк</small></div></div>
-        <nav aria-label="Разделы"><a href="#overview">Обзор смены</a><a href="#orders">Заявки</a><a href="#dispatch">Рейсы и работы</a><a href="#fleet">Транспорт и водители</a><a href="#history">Журналы</a><a href="#reports">Отчёты</a></nav>
+        <nav aria-label="Разделы"><a href="#overview">Обзор смены</a><a href="#orders">Заявки</a><a href="#schedule">График водителей</a><a href="#dispatch">Рейсы и работы</a><a href="#fleet">Транспорт и водители</a><a href="#history">Журналы</a><a href="#reports">Отчёты</a></nav>
         <button id="logout" type="button" onclick="signOut()">Выйти</button>
         <div class="base">База автопарка<strong>Минск, Беларусь</strong></div>
     </aside>
@@ -243,17 +252,37 @@
         <input id="orderSearch" type="search" oninput="renderOrders()"><div id="orderList"></div></div>
     </section>
     <!-- Панель управления операциями -->
+    <section class="card" data-section="schedule">
+        <div class="section-title"><h2>Рейсы и отсутствие · Минск</h2>
+            <a href="#dispatch" onclick="selectMode('plan')">Запланировать рейс ↗</a></div>
+        <div class="schedule-filter">
+            <label>Водитель<select id="scheduleDriver" onchange="renderSchedule()"></select></label>
+            <label>Дата · пусто для всех дней<input type="date" id="scheduleDay" onchange="renderSchedule()"></label>
+        </div>
+        <div id="roster"></div>
+        <small>Выезд подтверждает диспетчер. После возврата машине требуется ТО.</small>
+    </section>
+
     <div class="grid-3" data-section="dispatch">
         <!-- 1. Начать рейс -->
         <div class="card">
-            <h2>Выпустить в рейс</h2><label for="shipmentSelect">Заявка на перевозку</label><select id="shipmentSelect" onchange="updateEligibleVehicles()"></select>
-            <label>Водитель</label>
-            <select id="startDriver"></select>
-            <label>Автомобиль</label>
-            <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
-            <label>Дата и время выезда (по умолчанию сейчас)</label>
+            <div class="section-title"><h2>Назначить рейс</h2><a href="#schedule">График ↗</a></div>
+            <label for="tripMode">Выезд</label>
+            <select id="tripMode" onchange="selectMode(this.value)">
+                <option value="now">Сейчас</option><option value="plan">Запланировать</option>
+            </select>
+            <label for="shipmentSelect">Заявка на перевозку</label>
+            <select id="shipmentSelect" onchange="updateEligibleVehicles()"></select>
+            <label for="startTime" id="startLabel">Выезд · по умолчанию сейчас</label>
             <input type="datetime-local" id="startTime" oninput="updateEligibleVehicles()">
-            <button onclick="startTrip()">Начать рейс</button>
+            <label for="expectedEnd">Плановый возврат</label>
+            <input type="datetime-local" id="expectedEnd" oninput="updateEligibleVehicles()">
+            <small id="scheduleHint"></small>
+            <label for="startVehicle">Автомобиль</label>
+            <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
+            <label for="startDriver">Водитель</label>
+            <select id="startDriver"></select>
+            <button id="submitTrip" onclick="startTrip()">Начать рейс</button>
         </div>
 
         <!-- 2. Завершить рейс -->
@@ -335,10 +364,8 @@
             <input type="text" id="newDriverName" placeholder="Например: Сергей Волков">
             <label>Открытые категории прав</label>
             <div class="checkbox-group">
-                <label><input type="checkbox" name="driverCat" value="MOTORCYCLE"> Мотоцикл</label>
-                <label><input type="checkbox" name="driverCat" value="CAR" checked> Легковой</label>
-                <label><input type="checkbox" name="driverCat" value="TRUCK"> Грузовой</label>
-                <label><input type="checkbox" name="driverCat" value="BUS"> Автобус</label>
+                <label><input type="checkbox" name="driverCat" value="CAR"> Легковой</label>
+                <label><input type="checkbox" name="driverCat" value="TRUCK" checked> Грузовой</label>
             </div>
             <button onclick="addDriver()">Добавить водителя</button>
         </div>
@@ -351,10 +378,8 @@
             <input type="text" id="newVehicleModel" placeholder="Например: Mercedes Sprinter">
             <label>Категория ТС</label>
             <select id="newVehicleCategory">
-                <option value="MOTORCYCLE">Мотоцикл</option>
-                <option value="CAR" selected>Легковой</option>
-                <option value="TRUCK">Грузовой</option>
-                <option value="BUS">Автобус</option>
+                <option value="CAR">Легковой</option>
+                <option value="TRUCK" selected>Грузовой</option>
             </select>
             <button onclick="addVehicle()">Добавить автомобиль</button>
         </div>
@@ -471,8 +496,8 @@
         else showAlert('Не удалось выйти. Попробуйте ещё раз.', true);
     }
 
-    let orders = [], drivers = [];
-    const orderStates = {OPEN:'К выпуску', IN_TRANSIT:'В пути', AWAITING_CONFIRMATION:'Ожидает подтверждения доставки', DELIVERED:'Доставлена', INTERRUPTED:'Рейс прерван', CANCELLED:'Отменена'};
+    let orders = [], drivers = [], plans = [], activeTrips = [];
+    const orderStates = {OPEN:'К выпуску', PLANNED:'Запланирована', IN_TRANSIT:'В пути', AWAITING_CONFIRMATION:'Ожидает подтверждения доставки', DELIVERED:'Доставлена', INTERRUPTED:'Рейс прерван', CANCELLED:'Отменена'};
 
     function navigate() {
         const links = Array.from(document.querySelectorAll('nav a'));
@@ -616,15 +641,117 @@
             && permit.until >= day && permit.classes.includes(order.cargoClass)
             && (permit.scope === 'BOTH' || permit.scope === order.carriageMode);
     }
+    const field = id => document.getElementById(id);
+    const planning = () => field('tripMode').value === 'plan';
+    const displayTime = time => time ? time.slice(0,16).replace('T',' ') : 'не указан';
+
+    function selectMode(mode) {
+        field('tripMode').value = mode;
+        field('startTime').value = '';
+        field('expectedEnd').value = '';
+        updateEligibleVehicles();
+    }
+
+    function fitsSchedule(kind, id) {
+        const start = field('startTime').value || localNow();
+        const end = field('expectedEnd').value;
+        return !plans.some(p => p[kind].id === id && start < p.expectedEnd.slice(0,16)
+                && (!end || end > p.startTime.slice(0,16)))
+            && !activeTrips.some(t => t[kind].id === id &&
+                (!planning() || !t.expectedEnd || start < t.expectedEnd.slice(0,16)));
+    }
+
     function updateEligibleVehicles() {
-        fillSelect('startVehicle', vehicles.filter(v => v.status === 'AVAILABLE' && clearedForShipment(v)),
-            v => vehicleLabel(v) + ' — ' + categoryLabels[v.category], 'Нет доступных автомобилей с нужным допуском');
+        field('submitTrip').textContent = planning() ? 'Запланировать рейс' : 'Начать рейс';
+        field('startLabel').textContent = planning() ? 'Плановый выезд' : 'Выезд · по умолчанию сейчас';
+        field('scheduleHint').textContent = planning()
+            ? 'Укажите обе даты по Минску. Занятые водители появятся после выбора времени за пределами их рейса.'
+            : 'Укажите возврат, чтобы можно было назначить следующий рейс. Уточнить время можно в графике.';
+        fillSelect('startVehicle', vehicles.filter(v => categoryLabels[v.category] &&
+            (planning() ? v.status !== 'WRITTEN_OFF' : v.status === 'AVAILABLE') &&
+            fitsSchedule('vehicle', v.id) && clearedForShipment(v)),
+            v => vehicleLabel(v) + ' · ' + (v.status === 'AVAILABLE' ? categoryLabels[v.category] : 'нужно ТО до выезда'),
+            'Нет подходящих машин на это время');
         updateEligibleDrivers();
     }
+
     function updateEligibleDrivers() {
-        const vehicle = vehicles.find(v => String(v.id) === document.getElementById('startVehicle').value);
-        fillSelect('startDriver', drivers.filter(d => !d.busy && !d.currentAbsence && clearedForShipment(d) && vehicle && d.categories.includes(vehicle.category)),
-            d => d.fullName, 'Нет доступных водителей нужной категории');
+        const vehicle = vehicles.find(v => String(v.id) === field('startVehicle').value);
+        const start = field('startTime').value || localNow();
+        fillSelect('startDriver', drivers.filter(d => (planning() || !d.busy) &&
+            (!d.currentAbsence || (planning() && start >= d.unavailableUntil.slice(0,16))) &&
+            fitsSchedule('driver', d.id) && clearedForShipment(d) && vehicle && d.categories.includes(vehicle.category)),
+            d => d.fullName, 'Нет подходящих водителей на это время');
+    }
+
+    function openSchedule(driverId) {
+        field('scheduleDay').value = '';
+        goToControl('schedule','scheduleDriver',driverId);
+    }
+
+    function renderSchedule() {
+        const roster = field('roster');
+        roster.replaceChildren();
+        const day = field('scheduleDay').value;
+        const driver = field('scheduleDriver').value;
+        const now = localNow();
+        const rows = [
+            ...plans.map(p => ({...p, planned:true})), ...activeTrips,
+            ...drivers.filter(d => d.currentAbsence).map(d => ({
+                driver:d, absence:d.currentAbsence, startTime:now, expectedEnd:d.unavailableUntil
+            }))
+        ].sort((a,b) => a.startTime.localeCompare(b.startTime));
+        for (const t of rows) {
+            if (driver && driver !== String(t.driver.id)) continue;
+            if (day && (t.startTime.slice(0,10) > day || t.expectedEnd?.slice(0,10) < day)) continue;
+            if (t.absence) {
+                roster.append(shiftRow(t.driver.fullName, absenceLabels[t.absence] + ' до ' + displayTime(t.expectedEnd)));
+                continue;
+            }
+            const order = orders.find(o => (t.planned ? o.planId : o.tripId) === t.id);
+            const route = order ? '№ ' + order.id + ' · ' + order.origin + ' → ' + order.destination : 'Служебный рейс';
+            const overdue = t.expectedEnd && t.expectedEnd.slice(0,16) <= now;
+            const state = t.planned ? (overdue ? 'План истёк' : 'В плане') : (overdue ? 'Задерживается' : 'В пути');
+            const row = shiftRow(t.driver.fullName + ' · ' + state, route + ' · ' + vehicleLabel(t.vehicle));
+            if (t.planned && t.vehicle.status !== 'AVAILABLE') {
+                const note = document.createElement('small');
+                note.textContent = 'Сейчас машина недоступна · ' + statusLabels[t.vehicle.status];
+                row.firstChild.append(note);
+            }
+            const time = document.createElement('small');
+            time.textContent = displayTime(t.startTime) + ' → ' + displayTime(t.expectedEnd);
+            row.firstChild.append(time);
+            const actions = document.createElement('div');
+            actions.className = 'actions';
+            if (t.planned) {
+                const depart = document.createElement('button');
+                depart.className = 'depart';
+                depart.textContent = 'Выпустить';
+                if (now < t.startTime.slice(0,16)) depart.title = 'Выпуск доступен с ' + displayTime(t.startTime);
+                depart.onclick = () => submitOperation('/api/plans/' + t.id + '/depart', {}, 'Рейс начат');
+                if (!overdue) actions.append(depart);
+                const cancel = document.createElement('button');
+                cancel.textContent = 'Отменить план';
+                cancel.onclick = () => {
+                    if (confirm('Снять назначение и освободить время в графике?'))
+                        submitOperation('/api/plans/' + t.id + '/cancel', {}, 'План отменён');
+                };
+                actions.append(cancel);
+            } else {
+                const input = document.createElement('input');
+                input.type = 'datetime-local';
+                input.setAttribute('aria-label','Плановый возврат · ' + t.driver.fullName);
+                input.value = t.expectedEnd?.slice(0,16) || '';
+                const save = document.createElement('button');
+                save.textContent = 'Уточнить возврат';
+                save.onclick = () => submitOperation('/api/trips/' + t.id + '/return-time',
+                    {expectedEnd:input.value}, 'Возврат обновлён');
+                actions.append(input, save);
+            }
+            row.append(actions);
+            roster.append(row);
+        }
+        if (!roster.children.length) roster.textContent = 'Нет текущих и плановых рейсов или отсутствий по выбранным условиям.';
     }
 
     function renderOrders() {
@@ -635,10 +762,15 @@
         if (!matches.length) container.textContent = query ? 'Совпадений нет' : 'Заявок пока нет';
         for (const order of matches) {
             const row = document.createElement('article');
-            const overdue = ['OPEN','IN_TRANSIT'].includes(order.status) && order.due.slice(0,16) < localNow();
+            const overdue = ['OPEN','PLANNED','IN_TRANSIT'].includes(order.status) && order.due.slice(0,16) < localNow();
             row.innerHTML = '<small>№ ' + order.id + ' · ' + orderStates[order.status] + (overdue ? ' · Срок истёк' : '') + '</small><h3>' +
                 escapeHtml(order.origin) + ' → ' + escapeHtml(order.destination) + '</h3><p>' + escapeHtml(order.customer) + ' · ' +
                 escapeHtml(order.cargo) + (order.cargoClass ? ' · Класс ' + escapeHtml(order.cargoClass) + ' · UN ' + escapeHtml(order.unNumber) + (order.carriageMode === 'TANK' ? ' · Цистерна' : ' · В упаковках') + (order.requiredVehicleType ? ' · ' + escapeHtml(order.requiredVehicleType) : '') : '') + '</p><p>Доставка до ' + order.due.replace('T',' ') + (order.tripId ? ' · Рейс № ' + order.tripId : '') + '</p>';
+            if (order.status === 'PLANNED') {
+                const plan = plans.find(p => p.id === order.planId);
+                if (plan) row.append(shiftRow(displayTime(plan.startTime), plan.driver.fullName, 'График',
+                    () => openSchedule(plan.driver.id)));
+            }
             if (order.status === 'OPEN') {
                 const dispatch = document.createElement('button');
                 dispatch.textContent = 'Назначить рейс';
@@ -671,7 +803,7 @@
             if (await submitOperation('/api/shipments', Object.fromEntries(new FormData(form)), 'Заявка создана')) form.reset();
         } finally { button.disabled = false; }
     };
-    const categoryLabels = {MOTORCYCLE:'Мотоцикл', CAR:'Легковой', TRUCK:'Грузовой', BUS:'Автобус'};
+    const categoryLabels = {CAR:'Легковой', TRUCK:'Грузовой'};
     const statusLabels = {
         AVAILABLE: 'Готов к выезду',
         IN_USE: 'В рейсе',
@@ -775,6 +907,10 @@
         const vBody = document.getElementById('vehiclesTable');
         orders = data.shipments.sort((a,b) => a.due.localeCompare(b.due) || a.id-b.id);
         drivers = data.drivers;
+        plans = data.plans;
+        activeTrips = data.trips.filter(t => !t.endTime);
+        fillSelect('scheduleDriver', [{id:'',fullName:'Все водители'}, ...drivers], d => d.fullName, '');
+        renderSchedule();
         const pending = orders.filter(o => o.status === 'OPEN');
         fillSelect('shipmentSelect', [{id:'', customer:'Служебный рейс'}, ...pending],
             o => o.id ? '№ ' + o.id + ' · ' + o.origin + ' → ' + o.destination : o.customer, '');
@@ -797,7 +933,7 @@
                 <td>#${v.id}</td>
                 <td><b>${escapeHtml(v.licensePlate)}</b></td>
                 <td>${escapeHtml(v.model)}</td>
-                <td><span class="cat-badge">${categoryLabels[v.category]}</span></td>
+                <td><span class="cat-badge">${categoryLabels[v.category] || "Архивная категория"}</span></td>
                 <td><span class="badge st-${v.status}">${statusLabels[v.status] || v.status}</span></td>
             </tr>`;
         });
@@ -809,7 +945,7 @@
         fillSelect('absenceDriver', data.drivers.filter(d => !d.busy), d => d.fullName, 'Нет водителей вне рейса');
 
         data.drivers.forEach(d => {
-            const cats = d.categories.map(c => `<span class="cat-badge">${categoryLabels[c]}</span>`).join('');
+            const cats = d.categories.filter(c => categoryLabels[c]).map(c => `<span class="cat-badge">${categoryLabels[c]}</span>`).join('');
             dBody.innerHTML += `<tr>
                 <td>#${d.id}</td>
                 <td><b>${escapeHtml(d.fullName)}</b></td>
@@ -865,20 +1001,19 @@
         if (!document.getElementById('startDriver').value || !document.getElementById('startVehicle').value) {
             return showAlert('Выберите доступных водителя и автомобиль', true);
         }
-        const res = await fleetFetch('/api/trips/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                shipmentId: document.getElementById("shipmentSelect").value,
-                driverId: document.getElementById('startDriver').value,
-                vehicleId: document.getElementById('startVehicle').value,
-                startTime: document.getElementById('startTime').value || localNow()
-            })
-        });
-        const data = await res.json();
-        if (!res.ok) return showAlert('Ошибка бизнес-правила: ' + data.error, true);
-        showAlert('Рейс успешно начат!');
-        loadDashboard();
+        const plan = planning();
+        const startTime = field('startTime').value || localNow();
+        const expectedEnd = field('expectedEnd').value;
+        if (plan && (!field('startTime').value || !expectedEnd))
+            return showAlert('Укажите даты выезда и возврата', true);
+        const result = await submitOperation(plan ? '/api/plans' : '/api/trips/start', {
+            shipmentId:field('shipmentSelect').value, driverId:field('startDriver').value,
+            vehicleId:field('startVehicle').value, startTime, expectedEnd
+        }, plan ? 'Рейс добавлен в график' : 'Рейс начат');
+        if (result) {
+            selectMode('now');
+            if (plan) openSchedule(result.driver.id);
+        }
     }
 
     async function finishTrip() {
