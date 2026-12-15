@@ -89,5 +89,16 @@ stateDiagram-v2
     Check --&gt; Service : Наступил срок ТО
     Service --&gt; Ready : ТО завершено
 </pre></section>
+<section class="card"><h2>Отпуск и больничный</h2>
+<pre class="mermaid">
+flowchart TD
+    A[&quot;Водитель сообщает даты диспетчеру&quot;] --&gt; B{&quot;Причина отсутствия&quot;}
+    B --&gt;|Отпуск| C[&quot;Запрос ждёт решения&quot;]
+    C --&gt; D[&quot;Проверить даты, смены и остаток отпуска&quot;]
+    D --&gt;|Одобрен| F[&quot;Заблокировать назначение на эти даты&quot;]
+    D --&gt;|Отклонён| G[&quot;Закрыть запрос&quot;]
+    B --&gt;|Больничный| E[&quot;Зарегистрировать и снять будущие смены&quot;]
+    E --&gt; F
+</pre></section>
 </body>
 </html>

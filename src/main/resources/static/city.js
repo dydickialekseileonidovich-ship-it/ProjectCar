@@ -2,7 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const sections = {overview:'Обзор смены', routes:'Маршруты', fleet:'Транспорт', drivers:'Водители',
-    shifts:'График работы', service:'ТО и происшествия'};
+    shifts:'График работы', absences:'Отпуск и больничные', service:'ТО и происшествия'};
 const kinds = {
     BUS:['Обычный автобус','D'], ARTICULATED:['Автобус-гармошка','DE'],
     TROLLEY:['Троллейбус','I'], ELECTRIC:['Электробус','D'],
@@ -154,10 +154,57 @@ function vehicleRouteOptions() {
         'Сначала добавьте маршрут этого типа');
 }
 
+function absenceAt(driverId, date) {
+    return state.absences.filter(a => a.driver === driverId && a.status === 'APPROVED' && a.from <= date && a.until >= date)
+        .sort((a,b) => Number(b.kind === 'SICK') - Number(a.kind === 'SICK'))[0];
+}
+
+function vacationDays(driverId, year) {
+    return state.absences.filter(a => a.driver === driverId && a.kind === 'VACATION' && a.status === 'APPROVED')
+        .reduce((sum,a) => {
+            const start = [a.from,year+'-01-01'].sort().at(-1);
+            const end = [a.until,year+'-12-31'].sort()[0];
+            return start > end ? sum : sum + (Date.parse(end)-Date.parse(start))/86400000 + 1;
+        },0);
+}
+
+function showAllowance() {
+    const sick = $('absenceKind').value === 'recordSick';
+    const id = Number($('absenceDriver').value);
+    const year = ($('absenceFrom').value || today || '').slice(0,4);
+    $('absenceFrom').min = sick ? '' : today || '';
+    $('absenceUntil').min = $('absenceFrom').value;
+    $('submitAbsence').textContent = sick ? 'Зарегистрировать больничный' : 'Зарегистрировать запрос';
+    $('absenceAllowance').textContent = sick
+        ? 'Смены на даты больничного будут отменены. Дни отпуска не расходуются.'
+        : id && year ? 'Остаток отпуска за ' + year + ' год — ' + (30-vacationDays(id,year)) + ' из 30 календарных дней.'
+        : 'Лимит отпуска — 30 календарных дней в год.';
+}
+
+function renderAbsences() {
+    fill('absenceDriver',available(state.drivers),d => d.name,'Сначала добавьте водителя');
+    showAllowance();
+    const status = {REQUESTED:'Ждёт решения', APPROVED:'Подтверждён', REJECTED:'Отклонён', CANCELLED:'Отменён'};
+    const rows = [...state.absences].reverse().map(a => {
+        const buttons = [];
+        if (a.status === 'REQUESTED') {
+            if (a.from >= today && !driver(a.driver).archived)
+                buttons.push(action('Одобрить',{action:'approveVacation',id:a.id}));
+            buttons.push(action('Отклонить',{action:'rejectVacation',id:a.id}));
+        }
+        if (a.status === 'APPROVED' && a.from > today)
+            buttons.push(action('Отменить',{action:'cancelAbsence',id:a.id},'remove','Снять отсутствие с графика? Смены автоматически не восстановятся.'));
+        return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),[
+            dateText(a.from)+' — '+dateText(a.until), status[a.status]
+        ],...buttons);
+    });
+    list('absenceList', rows, 'Запросов и больничных пока нет.');
+}
+
 function driverOptions() {
     const selected = vehicle(Number($('shiftVehicle').value));
-    fill('shiftDriver',available(state.drivers).filter(d => selected && d.licenses.includes(kinds[selected.kind][1])),
-        d => d.name,'Нет водителей с нужными правами');
+    fill('shiftDriver',available(state.drivers).filter(d => selected && d.licenses.includes(kinds[selected.kind][1]) && !absenceAt(d.id,$('shiftDate').value)),
+        d => d.name,'Нет доступных водителей с нужными правами');
 }
 
 function plusDays(date, n) {
@@ -187,7 +234,9 @@ function renderWeek() {
         for (const day of dates) {
             const cell = line.insertCell();
             const daily = shifts.filter(s => s.date === day);
-            if (!daily.length) cell.append(el('span','Выходной','off'));
+            const absence = absenceAt(d.id,day);
+            if (absence) cell.append(el('strong',absence.kind === 'SICK' ? 'Больничный' : 'Отпуск'));
+            else if (!daily.length) cell.append(el('span','Выходной','off'));
             for (const s of daily) {
                 cell.append(el('span',time(s.from)+'–'+time(s.until)),el('small','№ '+route(vehicle(s.vehicle).route).number+' · '+labels[s.status]));
             }
@@ -209,6 +258,7 @@ function render() {
     driverOptions();
     renderRoutes();
     renderDrivers();
+    renderAbsences();
     renderWeek();
     list('vehicleList',vehicles.map(v => row(vehicleLabel(v),[vehicleStatus(v),'ТО · '+dateText(v.serviceDue)], 
         action('Удалить',{action:'archiveVehicle',id:v.id},'remove','Убрать транспорт из парка?'))),'Добавьте транспорт.');
@@ -263,6 +313,11 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         const command = Object.fromEntries(data);
         command.action = form.dataset.action;
         if (command.action === 'maintenance') { command.action = command.work; delete command.work; }
+        if (command.action === 'absence') {
+            command.action = command.kind;
+            delete command.kind;
+            if (command.action === 'recordSick' && !confirm('Зарегистрировать больничный и снять назначения на эти даты?')) return;
+        }
         if (command.action === 'driver') command.licenses = data.getAll('licenses');
         if (command.action === 'route') {
             command.stops = command.stops.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
@@ -288,6 +343,10 @@ $('kind').onchange = vehicleRouteOptions;
 $('shiftVehicle').onchange = driverOptions;
 $('workType').onchange = serviceMode;
 $('viewDate').onchange = renderWeek;
+$('shiftDate').onchange = driverOptions;
+$('absenceDriver').onchange = showAllowance;
+$('absenceKind').onchange = showAllowance;
+$('absenceFrom').onchange = showAllowance;
 $('refresh').onclick = refresh;
 $('logout').onclick = () => request('/logout',{}).catch(e => notice(e.message,true));
 addEventListener('hashchange',navigate);

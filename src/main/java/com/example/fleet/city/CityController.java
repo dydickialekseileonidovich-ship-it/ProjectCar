@@ -36,20 +36,46 @@ public class CityController {
         boolean scheduled() { return status.equals("PLANNED") || status.equals("ACTIVE"); }
     }
     record Event(LocalDateTime time, long vehicle, String action, String note) {}
+    enum AbsenceKind { VACATION, SICK }
+    enum AbsenceStatus { REQUESTED, APPROVED, REJECTED, CANCELLED }
+
+    record Absence(long id, long driver, AbsenceKind kind, LocalDate from, LocalDate until, AbsenceStatus status) {
+        boolean covers(LocalDate day) { return !day.isBefore(from) && !day.isAfter(until); }
+        boolean overlaps(LocalDate start, LocalDate end) { return !start.isAfter(until) && !end.isBefore(from); }
+
+        long daysInYear(int year) {
+            var first = LocalDate.of(year, 1, 1);
+            var last = LocalDate.of(year, 12, 31);
+            if (!overlaps(first, last)) return 0;
+            var start = from.isAfter(first) ? from : first;
+            var end = until.isBefore(last) ? until : last;
+            return java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+        }
+
+        Absence withStatus(AbsenceStatus next) {
+            return new Absence(id, driver, kind, from, until, next);
+        }
+    }
+
     record State(List<Route> routes, List<Vehicle> vehicles, List<Driver> drivers,
-                 List<Shift> shifts, List<Event> events) {
-        State() { this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()); }
+                 List<Shift> shifts, List<Event> events, List<Absence> absences) {
+        State {
+            if (absences == null) absences = new ArrayList<>();
+        }
+        State() { this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()); }
         long nextId() {
-            return 1 + Math.max(Math.max(routes.stream().mapToLong(Route::id).max().orElse(0),
-                    vehicles.stream().mapToLong(Vehicle::id).max().orElse(0)),
-                    Math.max(drivers.stream().mapToLong(Driver::id).max().orElse(0),
-                            shifts.stream().mapToLong(Shift::id).max().orElse(0)));
+            return 1 + java.util.stream.LongStream.of(
+                    routes.stream().mapToLong(Route::id).max().orElse(0),
+                    vehicles.stream().mapToLong(Vehicle::id).max().orElse(0),
+                    drivers.stream().mapToLong(Driver::id).max().orElse(0),
+                    shifts.stream().mapToLong(Shift::id).max().orElse(0),
+                    absences.stream().mapToLong(Absence::id).max().orElse(0)).max().orElse(0);
         }
     }
     record Command(String action, Long id, Long route, Long vehicle, Long driver, String number,
                    String name, String kind, List<String> stops, Set<Integer> days, Set<String> licenses,
                    LocalDate date, LocalTime from, LocalTime until, Integer interval, String note,
-                   Boolean repeat) {}
+                   Boolean repeat, LocalDate endDate) {}
 
     public CityController(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
@@ -86,6 +112,8 @@ public class CityController {
             case "vehicle" -> addVehicle(s, c);
             case "driver" -> addDriver(s, c);
             case "shift" -> addShifts(s, c, now);
+            case "requestVacation", "recordSick" -> addAbsence(s, c, now.toLocalDate());
+            case "approveVacation", "rejectVacation", "cancelAbsence" -> changeAbsence(s, c, now.toLocalDate());
             case "archiveRoute", "archiveVehicle", "archiveDriver" -> archive(s, c);
             case "start", "finish", "cancel" -> changeShift(s, c, now);
             case "incident", "recover", "inspect", "service" -> maintain(s, c, now);
@@ -153,6 +181,11 @@ public class CityController {
     }
 
     private void checkHours(State s, Shift candidate, Long skip) {
+        for (var absence : s.absences) {
+            if (absence.driver == candidate.driver && absence.status == AbsenceStatus.APPROVED && absence.covers(candidate.date))
+                throw new IllegalArgumentException((absence.kind == AbsenceKind.SICK ? "Водитель на больничном" : "Водитель в отпуске")
+                        + " (" + absence.from + " — " + absence.until + ")");
+        }
         LocalDate monday = candidate.date.with(DayOfWeek.MONDAY);
         long minutes = Duration.between(candidate.start(), candidate.end()).toMinutes();
         Set<LocalDate> workDays = new HashSet<>();
@@ -202,6 +235,75 @@ public class CityController {
             }
         }
         replace(s.shifts, old, new Shift(old.id,old.vehicle,old.driver,old.date,old.from,old.until,status,started,ended));
+    }
+
+    private void addAbsence(State s, Command c, LocalDate today) {
+        var driver = driver(s, c.driver);
+        require(!driver.archived, "Водитель удалён");
+        require(c.date != null && c.endDate != null && !c.endDate.isBefore(c.date), "Укажите даты начала и окончания");
+        boolean sick = c.action.equals("recordSick");
+        var absence = new Absence(s.nextId(), driver.id, sick ? AbsenceKind.SICK : AbsenceKind.VACATION,
+                c.date, c.endDate, sick ? AbsenceStatus.APPROVED : AbsenceStatus.REQUESTED);
+        require(s.absences.stream().noneMatch(a -> a.driver == driver.id && a.kind == absence.kind &&
+                (a.status == AbsenceStatus.REQUESTED || a.status == AbsenceStatus.APPROVED) && a.overlaps(c.date,c.endDate)),
+                "У водителя уже есть такой период на выбранные даты");
+        if (sick) {
+            require(!hasActiveShift(s, absence, today), "Водитель на линии. Сначала завершите текущую смену");
+            for (int i = 0; i < s.shifts.size(); i++) {
+                var shift = s.shifts.get(i);
+                if (shift.driver == driver.id && shift.status.equals("PLANNED") &&
+                        !shift.date.isBefore(today) && absence.covers(shift.date)) {
+                    s.shifts.set(i, new Shift(shift.id, shift.vehicle, shift.driver, shift.date, shift.from, shift.until,
+                            "CANCELLED", null, null));
+                }
+            }
+        } else {
+            require(!c.date.isBefore(today), "Отпуск можно запросить только на текущие или будущие даты");
+            checkAllowance(s, absence);
+        }
+        s.absences.add(absence);
+    }
+
+    private boolean hasActiveShift(State s, Absence absence, LocalDate today) {
+        return s.shifts.stream().anyMatch(x -> x.driver == absence.driver && x.status.equals("ACTIVE") &&
+                absence.overlaps(x.date,today));
+    }
+
+    private void checkAllowance(State s, Absence request) {
+        require(request.until.getYear() - request.from.getYear() <= 1, "Отпуск превышает 30 календарных дней в год");
+        for (int year = request.from.getYear(); year <= request.until.getYear(); year++) {
+            final int calendarYear = year;
+            long used = s.absences.stream().filter(a -> a.driver == request.driver && a.kind == AbsenceKind.VACATION &&
+                    a.status == AbsenceStatus.APPROVED && a.id != request.id).mapToLong(a -> a.daysInYear(calendarYear)).sum();
+            require(used + request.daysInYear(year) <= 30, "В " + year + " году доступно дней отпуска: " + (30 - used));
+        }
+    }
+
+    private void changeAbsence(State s, Command c, LocalDate today) {
+        var a = s.absences.stream().filter(x -> Objects.equals(x.id,c.id)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Период отсутствия не найден"));
+        AbsenceStatus next;
+        switch (c.action) {
+            case "approveVacation" -> {
+                require(a.status == AbsenceStatus.REQUESTED && !a.from.isBefore(today) &&
+                        !driver(s,a.driver).archived, "Можно одобрить только актуальный запрос действующего водителя");
+                checkAllowance(s, a);
+                require(!hasActiveShift(s,a,today) && s.shifts.stream().noneMatch(x -> x.driver == a.driver &&
+                        !x.status.equals("CANCELLED") && a.covers(x.date)), "На эти даты есть смены. Снимите назначения перед одобрением");
+                next = AbsenceStatus.APPROVED;
+            }
+            case "rejectVacation" -> {
+                require(a.status == AbsenceStatus.REQUESTED, "Запрос уже рассмотрен");
+                next = AbsenceStatus.REJECTED;
+            }
+            default -> {
+                require(a.status == AbsenceStatus.REQUESTED ||
+                        (a.status == AbsenceStatus.APPROVED && a.from.isAfter(today)),
+                        "Отменить можно запрос или период, который ещё не начался");
+                next = AbsenceStatus.CANCELLED;
+            }
+        }
+        replace(s.absences,a,a.withStatus(next));
     }
 
     private void maintain(State s, Command c, LocalDateTime now) {

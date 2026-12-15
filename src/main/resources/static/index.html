@@ -12,7 +12,7 @@
   <nav aria-label="Разделы">
     <a href="#overview">Обзор смены</a><a href="#routes">Маршруты</a>
     <a href="#fleet">Транспорт</a><a href="#drivers">Водители</a>
-    <a href="#shifts">График работы</a><a href="#service">ТО и происшествия</a>
+    <a href="#shifts">График работы</a><a href="#absences">Отпуск и больничные</a><a href="#service">ТО и происшествия</a>
   </nav>
   <button id="logout" type="button" class="secondary">Выйти</button>
 </aside>
@@ -76,6 +76,19 @@
     <label>Неделя по дате<input type="date" id="viewDate"></label><div id="week"></div>
     <h2>Назначения</h2><div id="shiftList"></div>
   </div>
+</section>
+<section id="absences" hidden class="split">
+  <form class="card" data-action="absence"><h2>Добавить отсутствие</h2>
+    <label>Водитель<select required name="driver" id="absenceDriver"></select></label>
+    <label>Вид<select name="kind" id="absenceKind">
+      <option value="requestVacation">Запрос на отпуск</option><option value="recordSick">Больничный</option>
+    </select></label>
+    <div class="pair"><label>С<input required type="date" name="date" id="absenceFrom"></label>
+    <label>По включительно<input required type="date" name="endDate" id="absenceUntil"></label></div>
+    <p id="absenceAllowance" class="hint"></p>
+    <button id="submitAbsence">Зарегистрировать запрос</button>
+  </form>
+  <div class="card"><h2>Запросы и отсутствия</h2><div id="absenceList"></div></div>
 </section>
 <section id="service" hidden class="split">
   <form class="card" data-action="maintenance"><h2>Записать событие</h2>
