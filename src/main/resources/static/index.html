@@ -323,6 +323,7 @@
             <input type="datetime-local" id="expectedEnd" oninput="updateEligibleVehicles()">
             <label for="driveMinutes">План за рулём за весь рейс, минут</label>
             <input id="driveMinutes" type="number" min="1" max="540" placeholder="Например, 360" oninput="updateEligibleVehicles()">
+            <small id="tripDuration" aria-live="polite"></small>
             <small id="scheduleHint"></small>
             <label for="startVehicle">Автомобиль</label>
             <select id="startVehicle" onchange="updateEligibleDrivers()"></select>
@@ -677,6 +678,16 @@
         field('scheduleHint').textContent = planning()
             ? 'Укажите обе даты по Минску. Занятые водители появятся после выбора времени за пределами их рейса.'
             : 'Укажите возврат, чтобы можно было назначить следующий рейс. Уточнить время можно в графике.';
+        const start = field('startTime').value || (planning() ? '' : localNow());
+        const end = field('expectedEnd').value;
+        const elapsed = start && end ? (Date.parse(end + ':00Z') - Date.parse(start + ':00Z')) / 60000 : null;
+        const duration = field('tripDuration');
+        duration.textContent = 'От выезда до возврата учитываются вождение, погрузка, ожидание и перерывы.';
+        if (elapsed !== null) {
+            duration.textContent = elapsed <= 0 ? 'Возврат должен быть позже выезда.'
+                : 'Длительность рейса — ' + durationLabel(elapsed) + (elapsed > 720
+                    ? '. Укажите возврат в пределах 12 часов от выезда.' : '. Другие рейсы этой смены учитываются при сохранении.');
+        }
         const minutes = Number(field('driveMinutes').value);
         if (minutes > 0) field('scheduleHint').textContent = 'За рулём ' + durationLabel(minutes) +
             (minutes > 270 ? ' · Добавьте минимум 45 минут на перерыв.' : ' · После 4 ч 30 мин вождения нужен перерыв 45 мин.');

@@ -85,8 +85,13 @@ public class DriverCalendar {
             if (item.end.isAfter(duty.end) && item.tooClose(duty))
                 duty = new Window(duty.start, item.end);
         }
-        if (duty.end.isAfter(duty.start.plusHours(12)))
-            throw new IllegalStateException("Смена превышает 12 часов. Сократите рейс или оставьте 12 часов отдыха между сменами");
+        if (duty.end.isAfter(duty.start.plusHours(12))) {
+            var format = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+            long minutes = ChronoUnit.MINUTES.between(duty.start, duty.end);
+            throw new IllegalStateException("Смена " + duty.start.format(format) + " — " + duty.end.format(format)
+                    + " длится " + minutes / 60 + " ч " + minutes % 60 + " мин. Лимит — 12 ч. "
+                    + "Сократите интервал или запланируйте новую смену после 12 ч отдыха");
+        }
         return duty;
     }
 
