@@ -20,3 +20,11 @@ button:hover{filter:brightness(.91)}button:disabled{opacity:.5;cursor:default}.s
 #week{overflow:auto;margin-bottom:22px}table{width:100%;min-width:550px;border-collapse:collapse;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:8px 5px;text-align:left}td small{display:block}.off{color:var(--muted)}.warning{color:#823926}
 @media(max-width:940px){body{display:block}aside{height:auto;position:static;gap:12px;padding:14px 18px}nav{display:flex;flex-wrap:wrap}aside button{align-self:start}}
 @media(max-width:650px){.split{display:block}.metrics{gap:5px}.metric{padding:9px;font-size:12px}main{padding-top:16px}}
+
+.route-travel{margin:0 0 16px}
+.route-travel summary{cursor:pointer;font-weight:650;margin-bottom:8px}
+.route-travel .hint,.route-segment small{font-size:13px;color:var(--muted)}
+.route-segment{display:grid;grid-template-columns:minmax(0,1fr) 64px auto;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.route-segment strong{font-size:14px;overflow-wrap:anywhere}
+.route-segment small{display:block}
+.route-segment input{margin:0}

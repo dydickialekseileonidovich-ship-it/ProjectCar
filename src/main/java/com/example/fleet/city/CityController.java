@@ -25,7 +25,13 @@ public class CityController {
     }
 
     record Route(long id, String number, boolean trolley, List<String> stops, Set<Integer> days, LocalTime from,
-                 LocalTime until, int interval, boolean archived) {}
+                 LocalTime until, int interval, boolean archived, Integer defaultTravelMinutes,
+                 Map<Integer,Integer> segmentMinutes) {
+        Route {
+            if (defaultTravelMinutes == null) defaultTravelMinutes = interval;
+            segmentMinutes = segmentMinutes == null ? Map.of() : Map.copyOf(segmentMinutes);
+        }
+    }
     record Vehicle(long id, String number, Kind kind, long route, LocalDate serviceDue,
                    boolean inspection, boolean broken, boolean archived) {}
     record Driver(long id, String name, Set<String> licenses, boolean archived) {}
@@ -75,7 +81,7 @@ public class CityController {
     record Command(String action, Long id, Long route, Long vehicle, Long driver, String number,
                    String name, String kind, List<String> stops, Set<Integer> days, Set<String> licenses,
                    LocalDate date, LocalTime from, LocalTime until, Integer interval, String note,
-                   Boolean repeat, LocalDate endDate) {}
+                   Boolean repeat, LocalDate endDate, Integer defaultTravelMinutes, Integer segment, Integer travelMinutes) {}
 
     public CityController(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
@@ -109,6 +115,7 @@ public class CityController {
         require(c.action != null, "Укажите действие");
         switch (c.action) {
             case "route" -> addRoute(s, c);
+            case "routeSegment" -> updateRouteSegment(s, c);
             case "vehicle" -> addVehicle(s, c);
             case "driver" -> addDriver(s, c);
             case "shift" -> addShifts(s, c, now);
@@ -130,8 +137,29 @@ public class CityController {
         require(c.days != null && !c.days.isEmpty() && c.days.stream().allMatch(d -> d >= 1 && d <= 7), "Выберите дни работы");
         validHours(c.from, c.until);
         require(c.interval != null && c.interval >= 1 && c.interval <= 180, "Укажите интервал от 1 до 180 минут");
+        if (c.defaultTravelMinutes != null) checkTravelMinutes(c.defaultTravelMinutes);
         s.routes.add(new Route(s.nextId(), number, "TROLLEY".equals(c.kind), c.stops.stream().map(x -> required(x, "Укажите название остановки")).toList(),
-                c.days, c.from, c.until, c.interval, false));
+                c.days, c.from, c.until, c.interval, false, c.defaultTravelMinutes, Map.of()));
+    }
+
+    private void updateRouteSegment(State s, Command c) {
+        var route = route(s, c.id);
+        require(!route.archived, "Маршрут удалён");
+        require(c.segment != null && c.segment >= 0 && c.segment < route.stops.size() - 1,
+                "Участок между остановками не найден");
+        var minutes = new HashMap<>(route.segmentMinutes);
+        if (c.travelMinutes == null) {
+            minutes.remove(c.segment);
+        } else {
+            checkTravelMinutes(c.travelMinutes);
+            minutes.put(c.segment, c.travelMinutes);
+        }
+        replace(s.routes, route, new Route(route.id, route.number, route.trolley, route.stops, route.days,
+                route.from, route.until, route.interval, false, route.defaultTravelMinutes, minutes));
+    }
+
+    private static void checkTravelMinutes(int minutes) {
+        require(minutes >= 1 && minutes <= 180, "Время проезда должно быть от 1 до 180 минут");
     }
 
     private void addVehicle(State s, Command c) {
@@ -348,7 +376,7 @@ public class CityController {
             case "archiveRoute" -> {
                 var r = route(s,c.id);
                 require(s.vehicles.stream().noneMatch(v -> v.route == r.id && !v.archived), "Сначала уберите с маршрута закреплённый транспорт");
-                replace(s.routes,r,new Route(r.id,r.number,r.trolley,r.stops,r.days,r.from,r.until,r.interval,true));
+                replace(s.routes,r,new Route(r.id,r.number,r.trolley,r.stops,r.days,r.from,r.until,r.interval,true,r.defaultTravelMinutes,r.segmentMinutes));
             }
             case "archiveVehicle" -> {
                 var v = vehicle(s,c.id);

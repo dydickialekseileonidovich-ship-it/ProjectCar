@@ -34,7 +34,8 @@
     <fieldset><legend>Дни работы</legend><div class="days" id="routeDays"></div></fieldset>
     <div class="pair"><label>Начало движения<input required type="time" name="from" value="06:00"></label>
     <label>Конец движения<input required type="time" name="until" value="22:00"></label></div>
-    <label>Интервал движения, минут<input required type="number" min="1" max="180" name="interval" value="15"></label>
+    <label>Интервал отправлений, минут<input required type="number" min="1" max="180" name="interval" value="15"></label>
+    <label>Время между остановками по умолчанию, минут<input required type="number" min="1" max="180" name="defaultTravelMinutes" value="15"></label>
     <button>Добавить маршрут</button>
   </form>
   <div class="card"><h2>Маршруты и остановки</h2><div id="routeList"></div></div>
@@ -81,12 +82,12 @@
   <form class="card" data-action="absence"><h2>Добавить отсутствие</h2>
     <label>Водитель<select required name="driver" id="absenceDriver"></select></label>
     <label>Вид<select name="kind" id="absenceKind">
-      <option value="requestVacation">Запрос на отпуск</option><option value="recordSick">Больничный</option>
+      <option value="requestVacation">Отпуск</option><option value="recordSick">Больничный</option>
     </select></label>
     <div class="pair"><label>С<input required type="date" name="date" id="absenceFrom"></label>
     <label>По включительно<input required type="date" name="endDate" id="absenceUntil"></label></div>
     <p id="absenceAllowance" class="hint"></p>
-    <button id="submitAbsence">Зарегистрировать запрос</button>
+    <button id="submitAbsence">Оформить отпуск</button>
   </form>
   <div class="card"><h2>Запросы и отсутствия</h2><div id="absenceList"></div></div>
 </section>

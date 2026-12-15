@@ -110,12 +110,59 @@ function vehicleStatus(v) {
     return 'Готов к выпуску';
 }
 
+function formatArrival(minutes) {
+    const clock = [Math.floor(minutes / 60) % 24, minutes % 60].map(n => String(n).padStart(2,'0')).join(':');
+    const plusDays = Math.floor(minutes / 1440);
+    return plusDays ? clock + ' (+' + plusDays + ' дн.)' : clock;
+}
+
+function routeTravel(route, open) {
+    const details = el('details',null,'route-travel');
+    details.dataset.route = route.id;
+    details.open = open;
+    details.append(el('summary','Время между остановками'));
+    details.append(el('p','По умолчанию ' + route.defaultTravelMinutes + ' мин. Очистите поле участка и сохраните, чтобы вернуть это значение.','hint'));
+    let arrival = minuteOfDay(route.from);
+    details.append(el('p','Первое отправление в ' + formatArrival(arrival) + ' · ' + route.stops[0],'hint'));
+    for (let segment = 0; segment < route.stops.length - 1; segment++) {
+        const custom = route.segmentMinutes[segment];
+        arrival += custom ?? route.defaultTravelMinutes;
+        const form = el('form',null,'route-segment');
+        const names = (segment + 1) + '. ' + route.stops[segment] + ' → ' + (segment + 2) + '. ' + route.stops[segment + 1];
+        const description = el('div');
+        description.append(el('strong',names),el('small','Прибытие первого рейса · ' + formatArrival(arrival)));
+        const input = el('input');
+        Object.assign(input,{type:'number',min:1,max:180,step:1,placeholder:String(route.defaultTravelMinutes),
+            value:custom ?? ''});
+        input.setAttribute('aria-label','Время в минутах · ' + names);
+        const button = el('button','Сохранить','secondary');
+        form.append(description,input,button);
+        form.onsubmit = async event => {
+            event.preventDefault();
+            button.disabled = true;
+            try {
+                await save({action:'routeSegment',id:route.id,segment,
+                    travelMinutes:input.value === '' ? null : Number(input.value)});
+            } finally { button.disabled = false; }
+        };
+        details.append(form);
+    }
+    return details;
+}
+
 function renderRoutes() {
-    list('routeList',available(state.routes).map(r => row('Маршрут ' + r.number,[
-        r.trolley ? 'Троллейбусный' : 'Автобусный',
-        [...r.days].sort().map(d => days[d-1]).join(', ') + ' · ' + time(r.from) + '–' + time(r.until) + ' · каждые ' + r.interval + ' мин',
-        r.stops.join(' → ')
-    ],action('Удалить',{action:'archiveRoute',id:r.id},'remove','Убрать маршрут из списка?'))),'Добавьте маршрут с остановками.');
+    const open = new Set([...$('routeList').querySelectorAll('details[open]')].map(node => Number(node.dataset.route)));
+    const routes = available(state.routes).map(r => {
+        const item = el('article');
+        item.append(row('Маршрут ' + r.number,[
+            r.trolley ? 'Троллейбусный' : 'Автобусный',
+            [...r.days].sort().map(d => days[d-1]).join(', ') + ' · ' + time(r.from) + '–' + time(r.until) + ' · отправления каждые ' + r.interval + ' мин',
+            r.stops.join(' → ')
+        ],action('Удалить',{action:'archiveRoute',id:r.id},'remove','Убрать маршрут из списка?')));
+        item.append(routeTravel(r,open.has(r.id)));
+        return item;
+    });
+    list('routeList',routes,'Добавьте маршрут с остановками.');
 }
 
 function renderDrivers() {
@@ -174,7 +221,7 @@ function showAllowance() {
     const year = ($('absenceFrom').value || today || '').slice(0,4);
     $('absenceFrom').min = sick ? '' : today || '';
     $('absenceUntil').min = $('absenceFrom').value;
-    $('submitAbsence').textContent = sick ? 'Зарегистрировать больничный' : 'Зарегистрировать запрос';
+    $('submitAbsence').textContent = sick ? 'Зарегистрировать больничный' : 'Оформить отпуск';
     $('absenceAllowance').textContent = sick
         ? 'Смены на даты больничного будут отменены. Дни отпуска не расходуются.'
         : id && year ? 'Остаток отпуска за ' + year + ' год — ' + (30-vacationDays(id,year)) + ' из 30 календарных дней.'
@@ -325,7 +372,7 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         }
         if (command.action === 'shift') command.repeat = data.has('repeat');
         if (!command.date) delete command.date;
-        for (const field of ['route','id','vehicle','driver','interval'])
+        for (const field of ['route','id','vehicle','driver','interval','defaultTravelMinutes'])
             if (field in command) command[field] = Number(command[field]);
         const button = form.querySelector('button');
         button.disabled = true;
