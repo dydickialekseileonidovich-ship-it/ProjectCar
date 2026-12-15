@@ -81,7 +81,7 @@ public class CityController {
     record Command(String action, Long id, Long route, Long vehicle, Long driver, String number,
                    String name, String kind, List<String> stops, Set<Integer> days, Set<String> licenses,
                    LocalDate date, LocalTime from, LocalTime until, Integer interval, String note,
-                   Boolean repeat, LocalDate endDate, Integer defaultTravelMinutes, Integer segment, Integer travelMinutes, Boolean cancelOverlappingShifts) {}
+                   Boolean repeat, LocalDate endDate, Integer defaultTravelMinutes, Integer segment, Integer travelMinutes) {}
 
     public CityController(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
@@ -119,8 +119,8 @@ public class CityController {
             case "vehicle" -> addVehicle(s, c);
             case "driver" -> addDriver(s, c);
             case "shift" -> addShifts(s, c, now);
-            case "requestVacation", "recordSick" -> addAbsence(s, c, now.toLocalDate());
-            case "approveVacation", "rejectVacation", "cancelAbsence" -> changeAbsence(s, c, now.toLocalDate());
+            case "requestVacation", "recordVacation", "recordSick" -> addAbsence(s, c, now);
+            case "cancelAbsence" -> cancelAbsence(s, c.id, now.toLocalDate());
             case "archiveRoute", "archiveVehicle", "archiveDriver" -> archive(s, c);
             case "start", "finish", "cancel" -> changeShift(s, c, now);
             case "incident", "recover", "inspect", "service" -> maintain(s, c, now);
@@ -265,32 +265,40 @@ public class CityController {
         replace(s.shifts, old, new Shift(old.id,old.vehicle,old.driver,old.date,old.from,old.until,status,started,ended));
     }
 
-    private void addAbsence(State s, Command c, LocalDate today) {
+    private void addAbsence(State s, Command c, LocalDateTime now) {
+        LocalDate today = now.toLocalDate();
         var driver = driver(s, c.driver);
         require(!driver.archived, "Водитель удалён");
         require(c.date != null && c.endDate != null && !c.endDate.isBefore(c.date), "Укажите даты начала и окончания");
         boolean sick = c.action.equals("recordSick");
         var absence = new Absence(s.nextId(), driver.id, sick ? AbsenceKind.SICK : AbsenceKind.VACATION,
-                c.date, c.endDate, sick ? AbsenceStatus.APPROVED : AbsenceStatus.REQUESTED, today);
+                c.date, c.endDate, AbsenceStatus.APPROVED, today);
         require(s.absences.stream().noneMatch(a -> a.driver == driver.id && a.kind == absence.kind &&
-                (a.status == AbsenceStatus.REQUESTED || a.status == AbsenceStatus.APPROVED) && a.overlaps(c.date,c.endDate)),
+                a.status == AbsenceStatus.APPROVED && a.overlaps(c.date,c.endDate)),
                 "У водителя уже есть такой период на выбранные даты");
         if (sick) {
-            require(!hasActiveShift(s, absence, today), "Водитель на линии. Сначала завершите текущую смену");
-            cancelAbsenceShifts(s, absence, today);
+            if (absence.covers(today)) interruptShiftForSickLeave(s, driver.id, now);
         } else {
-            checkVacationNotice(absence, today);
+            var minimum = today.plusDays(14);
+            require(!absence.from.isBefore(minimum), "Отпуск можно начать не раньше " +
+                    minimum.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")) +
+                    " (через 14 календарных дней после оформления)");
             checkAllowance(s, absence);
         }
+        cancelAbsenceShifts(s, absence, today);
         s.absences.add(absence);
     }
 
-    private void checkVacationNotice(Absence absence, LocalDate today) {
-        LocalDate requestDate = absence.requestedOn == null ? today : absence.requestedOn;
-        LocalDate minimum = requestDate.plusDays(14);
-        require(!absence.from.isBefore(minimum), "Отпуск можно начать не раньше " +
-                minimum.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")) +
-                " (через 14 календарных дней после оформления)");
+    private void interruptShiftForSickLeave(State s, long driverId, LocalDateTime now) {
+        var active = s.shifts.stream().filter(x -> x.driver == driverId && x.status.equals("ACTIVE")).findFirst();
+        if (active.isEmpty()) return;
+        var shift = active.get();
+        var vehicle = vehicle(s, shift.vehicle);
+        replace(s.shifts, shift, new Shift(shift.id, shift.vehicle, shift.driver, shift.date, shift.from, shift.until,
+                "INTERRUPTED", shift.started, now));
+        replace(s.vehicles, vehicle, new Vehicle(vehicle.id, vehicle.number, vehicle.kind, vehicle.route,
+                vehicle.serviceDue, true, vehicle.broken, vehicle.archived));
+        s.events.add(new Event(now, vehicle.id, "sickShift", "Смена прервана. Назначьте замену, если нужно продолжить работу на линии."));
     }
 
     private boolean conflictsWithPlannedShift(Shift shift, Absence absence, LocalDate today) {
@@ -308,11 +316,6 @@ public class CityController {
         }
     }
 
-    private boolean hasActiveShift(State s, Absence absence, LocalDate today) {
-        return s.shifts.stream().anyMatch(x -> x.driver == absence.driver && x.status.equals("ACTIVE") &&
-                absence.overlaps(x.date,today));
-    }
-
     private void checkAllowance(State s, Absence request) {
         require(request.until.getYear() - request.from.getYear() <= 1, "Отпуск превышает 30 календарных дней в год");
         for (int year = request.from.getYear(); year <= request.until.getYear(); year++) {
@@ -323,38 +326,13 @@ public class CityController {
         }
     }
 
-    private void changeAbsence(State s, Command c, LocalDate today) {
-        var a = s.absences.stream().filter(x -> Objects.equals(x.id,c.id)).findFirst()
+    private void cancelAbsence(State s, Long id, LocalDate today) {
+        var a = s.absences.stream().filter(x -> Objects.equals(x.id,id)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Период отсутствия не найден"));
-        AbsenceStatus next;
-        switch (c.action) {
-            case "approveVacation" -> {
-                require(a.status == AbsenceStatus.REQUESTED && !a.from.isBefore(today) &&
-                        !driver(s,a.driver).archived, "Можно одобрить только актуальный запрос действующего водителя");
-                checkVacationNotice(a, today);
-                checkAllowance(s, a);
-                require(!hasActiveShift(s, a, today), "Водитель на линии. Сначала завершите текущую смену");
-                require(s.shifts.stream().noneMatch(x -> x.driver == a.driver && a.covers(x.date) &&
-                        (x.status.equals("DONE") || x.status.equals("INTERRUPTED"))), "На эти даты уже есть отработанная смена");
-                if (s.shifts.stream().anyMatch(x -> conflictsWithPlannedShift(x, a, today))) {
-                    require(Boolean.TRUE.equals(c.cancelOverlappingShifts),
-                            "На эти даты есть смены. Подтвердите их отмену при одобрении отпуска");
-                    cancelAbsenceShifts(s, a, today);
-                }
-                next = AbsenceStatus.APPROVED;
-            }
-            case "rejectVacation" -> {
-                require(a.status == AbsenceStatus.REQUESTED, "Запрос уже рассмотрен");
-                next = AbsenceStatus.REJECTED;
-            }
-            default -> {
-                require(a.status == AbsenceStatus.REQUESTED ||
-                        (a.status == AbsenceStatus.APPROVED && a.from.isAfter(today)),
-                        "Отменить можно запрос или период, который ещё не начался");
-                next = AbsenceStatus.CANCELLED;
-            }
-        }
-        replace(s.absences,a,a.withStatus(next));
+        require(a.status == AbsenceStatus.REQUESTED ||
+                (a.status == AbsenceStatus.APPROVED && a.from.isAfter(today)),
+                "Можно отменить неоформленную заявку или период, который ещё не начался");
+        replace(s.absences, a, a.withStatus(AbsenceStatus.CANCELLED));
     }
 
     private void maintain(State s, Command c, LocalDateTime now) {

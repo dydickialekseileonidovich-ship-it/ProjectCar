@@ -9,7 +9,7 @@ const kinds = {
     ARTICULATED_ELECTRIC:['Сочленённый электробус','DE'], ARTICULATED_TROLLEY:['Сочленённый троллейбус','I']
 };
 const labels = {PLANNED:'Запланирована', ACTIVE:'На линии', DONE:'Завершена', INTERRUPTED:'Прервана', CANCELLED:'Отменена',
-    incident:'ЧП на линии', recover:'Причина устранена', inspect:'Осмотр пройден', service:'ТО завершено'};
+    sickShift:'Смена прервана · больничный', incident:'ЧП на линии', recover:'Причина устранена', inspect:'Осмотр пройден', service:'ТО завершено'};
 const days = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 let state;
 let today;
@@ -227,34 +227,23 @@ function showAllowance() {
         ? 'Смены на даты больничного будут отменены. Дни отпуска не расходуются.'
         : id && year ? 'Остаток отпуска за ' + year + ' год — ' + (30-vacationDays(id,year)) + ' из 30 календарных дней.'
         : 'Лимит отпуска — 30 календарных дней в год.';
-    if (!sick && minimum) $('absenceAllowance').textContent += ' Ближайшая дата начала — ' + dateText(minimum) + '.';
+    if (!sick && minimum) $('absenceAllowance').textContent += ' Ближайшая дата начала — ' + dateText(minimum) +
+        '. Назначенные смены на даты отпуска будут сняты.';
+    if (sick) $('absenceAllowance').textContent += ' Если водитель сейчас на линии, его смена будет прервана.';
 }
 
 function renderAbsences() {
     fill('absenceDriver',available(state.drivers),d => d.name,'Сначала добавьте водителя');
     showAllowance();
-    const status = {REQUESTED:'Ждёт решения', APPROVED:'Подтверждён', REJECTED:'Отклонён', CANCELLED:'Отменён'};
+    const status = {REQUESTED:'Старая заявка · отпуск не оформлен', APPROVED:'В графике', REJECTED:'Отклонён', CANCELLED:'Отменён'};
     const rows = [...state.absences].reverse().map(a => {
         const buttons = [];
         const details = [dateText(a.from)+' — '+dateText(a.until), status[a.status]];
-        if (a.status === 'REQUESTED') {
-            const minimum = plusDays(a.requestedOn || today,14);
-            const overlapping = state.shifts.filter(s => s.driver === a.driver && s.status === 'PLANNED' &&
-                s.date >= today && s.date >= a.from && s.date <= a.until);
-            if (a.from >= today && a.from >= minimum && !driver(a.driver).archived) {
-                if (overlapping.length) {
-                    const dates = [...new Set(overlapping.map(s => s.date))].sort().map(dateText).join(', ');
-                    buttons.push(action('Одобрить и снять смены',{action:'approveVacation',id:a.id,cancelOverlappingShifts:true},
-                        'secondary','Одобрить отпуск и отменить смены на эти даты? '+dates));
-                } else buttons.push(action('Одобрить',{action:'approveVacation',id:a.id}));
-            } else if (a.from < minimum) {
-                details.push('Начало слишком близко. Для нового отпуска выберите дату с ' + dateText(plusDays(today,14)) + '.');
-            }
-            buttons.push(action('Отклонить',{action:'rejectVacation',id:a.id}));
-        }
+        if (a.status === 'REQUESTED')
+            buttons.push(action('Отменить заявку',{action:'cancelAbsence',id:a.id},'remove'));
         if (a.status === 'APPROVED' && a.from > today)
             buttons.push(action('Отменить',{action:'cancelAbsence',id:a.id},'remove','Снять отсутствие с графика? Смены автоматически не восстановятся.'));
-        if (a.status === 'REQUESTED' || a.status === 'APPROVED') {
+        if (a.status === 'APPROVED') {
             const showWeek = el('button','Показать в графике','secondary');
             showWeek.type = 'button';
             showWeek.onclick = () => {
@@ -267,7 +256,7 @@ function renderAbsences() {
         }
         return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),details,...buttons);
     });
-    list('absenceList', rows, 'Запросов и больничных пока нет.');
+    list('absenceList', rows, 'Отпусков и больничных пока нет.');
 }
 
 function driverOptions() {
@@ -305,12 +294,7 @@ function renderWeek() {
             const daily = shifts.filter(s => s.date === day);
             const absence = absenceAt(d.id,day);
             if (absence) cell.append(el('strong',absence.kind === 'SICK' ? 'Больничный' : 'Отпуск'));
-            else {
-                const pending = state.absences.find(a => a.driver === d.id && a.status === 'REQUESTED' &&
-                    day >= a.from && day <= a.until);
-                if (pending) cell.append(el('small','Отпуск · ждёт решения','warning'));
-                else if (!daily.length) cell.append(el('span','Выходной','off'));
-            }
+            else if (!daily.length) cell.append(el('span','Выходной','off'));
             for (const s of daily) {
                 cell.append(el('span',time(s.from)+'–'+time(s.until)),el('small','№ '+route(vehicle(s.vehicle).route).number+' · '+labels[s.status]));
             }
@@ -359,9 +343,7 @@ async function save(command) {
     try {
         state = await request('/api/city',command);
         if (command.action === 'shift') $('viewDate').value = command.date;
-        if (command.action === 'approveVacation') {
-            $('viewDate').value = state.absences.find(a => a.id === command.id).from;
-        }
+        if (command.action === 'recordVacation' || command.action === 'recordSick') $('viewDate').value = command.date;
         render();
         notice('Сохранено');
         return true;
@@ -393,11 +375,10 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         if (command.action === 'absence') {
             command.action = command.kind;
             delete command.kind;
-            if (command.action === 'requestVacation' && command.date < plusDays(today,14)) {
+            if (command.action === 'recordVacation' && command.date < plusDays(today,14)) {
                 notice('Отпуск можно начать с ' + dateText(plusDays(today,14)),true);
                 return;
             }
-            if (command.action === 'recordSick' && !confirm('Зарегистрировать больничный и снять назначения на эти даты?')) return;
         }
         if (command.action === 'driver') command.licenses = data.getAll('licenses');
         if (command.action === 'route') {
