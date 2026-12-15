@@ -219,13 +219,15 @@ function showAllowance() {
     const sick = $('absenceKind').value === 'recordSick';
     const id = Number($('absenceDriver').value);
     const year = ($('absenceFrom').value || today || '').slice(0,4);
-    $('absenceFrom').min = sick ? '' : today || '';
+    const minimum = today ? plusDays(today,14) : '';
+    $('absenceFrom').min = sick ? '' : minimum;
     $('absenceUntil').min = $('absenceFrom').value;
     $('submitAbsence').textContent = sick ? 'Зарегистрировать больничный' : 'Оформить отпуск';
     $('absenceAllowance').textContent = sick
         ? 'Смены на даты больничного будут отменены. Дни отпуска не расходуются.'
         : id && year ? 'Остаток отпуска за ' + year + ' год — ' + (30-vacationDays(id,year)) + ' из 30 календарных дней.'
         : 'Лимит отпуска — 30 календарных дней в год.';
+    if (!sick && minimum) $('absenceAllowance').textContent += ' Ближайшая дата начала — ' + dateText(minimum) + '.';
 }
 
 function renderAbsences() {
@@ -234,16 +236,36 @@ function renderAbsences() {
     const status = {REQUESTED:'Ждёт решения', APPROVED:'Подтверждён', REJECTED:'Отклонён', CANCELLED:'Отменён'};
     const rows = [...state.absences].reverse().map(a => {
         const buttons = [];
+        const details = [dateText(a.from)+' — '+dateText(a.until), status[a.status]];
         if (a.status === 'REQUESTED') {
-            if (a.from >= today && !driver(a.driver).archived)
-                buttons.push(action('Одобрить',{action:'approveVacation',id:a.id}));
+            const minimum = plusDays(a.requestedOn || today,14);
+            const overlapping = state.shifts.filter(s => s.driver === a.driver && s.status === 'PLANNED' &&
+                s.date >= today && s.date >= a.from && s.date <= a.until);
+            if (a.from >= today && a.from >= minimum && !driver(a.driver).archived) {
+                if (overlapping.length) {
+                    const dates = [...new Set(overlapping.map(s => s.date))].sort().map(dateText).join(', ');
+                    buttons.push(action('Одобрить и снять смены',{action:'approveVacation',id:a.id,cancelOverlappingShifts:true},
+                        'secondary','Одобрить отпуск и отменить смены на эти даты? '+dates));
+                } else buttons.push(action('Одобрить',{action:'approveVacation',id:a.id}));
+            } else if (a.from < minimum) {
+                details.push('Начало слишком близко. Для нового отпуска выберите дату с ' + dateText(plusDays(today,14)) + '.');
+            }
             buttons.push(action('Отклонить',{action:'rejectVacation',id:a.id}));
         }
         if (a.status === 'APPROVED' && a.from > today)
             buttons.push(action('Отменить',{action:'cancelAbsence',id:a.id},'remove','Снять отсутствие с графика? Смены автоматически не восстановятся.'));
-        return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),[
-            dateText(a.from)+' — '+dateText(a.until), status[a.status]
-        ],...buttons);
+        if (a.status === 'REQUESTED' || a.status === 'APPROVED') {
+            const showWeek = el('button','Показать в графике','secondary');
+            showWeek.type = 'button';
+            showWeek.onclick = () => {
+                $('viewDate').value = a.from;
+                renderWeek();
+                location.hash = 'shifts';
+                requestAnimationFrame(() => $('viewDate').scrollIntoView({block:'center'}));
+            };
+            buttons.push(showWeek);
+        }
+        return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),details,...buttons);
     });
     list('absenceList', rows, 'Запросов и больничных пока нет.');
 }
@@ -283,7 +305,12 @@ function renderWeek() {
             const daily = shifts.filter(s => s.date === day);
             const absence = absenceAt(d.id,day);
             if (absence) cell.append(el('strong',absence.kind === 'SICK' ? 'Больничный' : 'Отпуск'));
-            else if (!daily.length) cell.append(el('span','Выходной','off'));
+            else {
+                const pending = state.absences.find(a => a.driver === d.id && a.status === 'REQUESTED' &&
+                    day >= a.from && day <= a.until);
+                if (pending) cell.append(el('small','Отпуск · ждёт решения','warning'));
+                else if (!daily.length) cell.append(el('span','Выходной','off'));
+            }
             for (const s of daily) {
                 cell.append(el('span',time(s.from)+'–'+time(s.until)),el('small','№ '+route(vehicle(s.vehicle).route).number+' · '+labels[s.status]));
             }
@@ -332,6 +359,9 @@ async function save(command) {
     try {
         state = await request('/api/city',command);
         if (command.action === 'shift') $('viewDate').value = command.date;
+        if (command.action === 'approveVacation') {
+            $('viewDate').value = state.absences.find(a => a.id === command.id).from;
+        }
         render();
         notice('Сохранено');
         return true;
@@ -363,6 +393,10 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         if (command.action === 'absence') {
             command.action = command.kind;
             delete command.kind;
+            if (command.action === 'requestVacation' && command.date < plusDays(today,14)) {
+                notice('Отпуск можно начать с ' + dateText(plusDays(today,14)),true);
+                return;
+            }
             if (command.action === 'recordSick' && !confirm('Зарегистрировать больничный и снять назначения на эти даты?')) return;
         }
         if (command.action === 'driver') command.licenses = data.getAll('licenses');
