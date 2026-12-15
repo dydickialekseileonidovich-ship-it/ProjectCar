@@ -46,176 +46,48 @@
 <body>
 <h1>Автолиния — диаграммы диспетчерской</h1>
 <section class="card"><h2>Основные классы</h2>
-<p>В заявке написано, что и куда везти. Рейс показывает, кто поехал и на какой машине. У каждой машины есть история работ. Стрелки показывают связи, а не порядок действий.</p>
 <pre class="mermaid">
 classDiagram
-    class Shipment[&quot;Заявка&quot;] {
-        заказчик
-        груз
-        маршрут
+    class Route[&quot;Маршрут&quot;] {
+        номер
+        остановки
+        расписание
     }
-    class Trip[&quot;Рейс&quot;] {
-        выезд
-        возврат
+    class Vehicle[&quot;Транспорт&quot;] {
+        бортовойНомер
+        тип
+        датаТО
     }
     class Driver[&quot;Водитель&quot;] {
         имя
-        занятость
+        категорииПрав
     }
-    class Vehicle[&quot;Грузовик&quot;] {
-        госномер
-        состояние
-        датаТО
+    class Shift[&quot;Смена&quot;] {
+        дата
+        начало
+        конец
     }
-    class MaintenanceRecord[&quot;Запись о работах&quot;] {
-        время
-        описание
-    }
-    Shipment --&gt; Trip : выполняется за рейс
-    Trip --&gt; Driver : кто едет
-    Trip --&gt; Vehicle : на чём
-    Vehicle --&gt; MaintenanceRecord : история
+    Vehicle --&gt; Route : закреплён
+    Shift --&gt; Vehicle : машина
+    Shift --&gt; Driver : водитель
 </pre></section>
-<section class="card"><h2>Как устроена программа</h2>
-<p>Контроллер принимает действие с сайта. Один сервис ведёт график, другой отвечает за выпуск, возврат и обслуживание. План хранит время будущего рейса. В настройках хранится интервал ТО в месяцах. Календарь водителя проверяет рабочее время и отдых.</p>
-<pre class="mermaid">
-classDiagram
-    class FleetController {
-        getDashboard()
-        reserve()
-        startTrip()
-    }
-    class ScheduleService {
-        reserve()
-        depart()
-        cancel()
-    }
-    class FleetService {
-        startTrip()
-        finishTrip()
-        inspect()
-        decideWriteOff()
-    }
-    class DriverCalendar {
-        add()
-        checkTrip()
-        cancel()
-    }
-    ScheduleService --&gt; DriverCalendar : проверка
-    class TripPlan {
-        startTime
-        expectedEnd
-        drivingMinutes
-    }
-    class ServiceSettings {
-        intervalMonths
-    }
-    FleetController --&gt; ScheduleService : график
-    FleetController --&gt; FleetService : автопарк
-    ScheduleService --&gt; TripPlan : сохраняет
-    FleetService --&gt; ServiceSettings : читает
-</pre></section>
-<section class="card"><h2>Состояния автомобиля</h2>
-<p>После рейса механик осматривает грузовик. Если всё исправно и срок ТО не наступил, машина готова к выезду. После полного ТО следующая дата отсчитывается от завершения работ.</p>
+<section class="card"><h2>Выезд и происшествие</h2>
 <pre class="mermaid">
 stateDiagram-v2
-    state &quot;Готов к выезду&quot; as Ready
-    state &quot;В рейсе&quot; as Trip
-    state &quot;Короткий осмотр&quot; as Check
-    state &quot;Эвакуация&quot; as Tow
-    state &quot;Требует ТО&quot; as Due
-    state &quot;На ТО&quot; as Service
-    state &quot;Решение диспетчера&quot; as Pending
-    state &quot;Списан&quot; as Retired
+    state &quot;Готов к выпуску&quot; as Ready
+    state &quot;На линии&quot; as Line
+    state &quot;Ожидает осмотра&quot; as Check
+    state &quot;Снят с линии&quot; as Broken
+    state &quot;Требует ТО&quot; as Service
     [*] --&gt; Ready
-    Ready --&gt; Trip : Выезд
-    Trip --&gt; Check : Возврат
-    Check --&gt; Ready : Исправен
-    Check --&gt; Due : Дефект или срок ТО
-    Ready --&gt; Due : По плану или заявке
-    Trip --&gt; Tow : Серьёзная поломка
-    Tow --&gt; Due : Доставлен на базу
-    Due --&gt; Service : Начало работ
+    Ready --&gt; Line : Диспетчер выпустил
+    Line --&gt; Check : Смена завершена
+    Check --&gt; Ready : Осмотр пройден
+    Line --&gt; Broken : ЧП и прерывание смены
+    Broken --&gt; Check : Причина устранена
+    Ready --&gt; Service : Наступил срок ТО
+    Check --&gt; Service : Наступил срок ТО
     Service --&gt; Ready : ТО завершено
-    Service --&gt; Pending : Механик рекомендует списание
-    Pending --&gt; Retired : Диспетчер подтвердил списание
-    Retired --&gt; [*]
-</pre></section>
-<section class="card"><h2>Состояния заявки</h2>
-<p>Будущий рейс можно отменить, сохранив заявку. После обычного возврата диспетчер подтверждает доставку. Если рейс прерван, для повторной отправки оформляют новую заявку.</p>
-<pre class="mermaid">
-stateDiagram-v2
-    state &quot;Открыта&quot; as Open
-    state &quot;В плане&quot; as Plan
-    state &quot;В пути&quot; as Road
-    state &quot;Ждёт подтверждения&quot; as Check
-    state &quot;Доставлена&quot; as Done
-    state &quot;Отменена&quot; as Cancel
-    state &quot;Рейс прерван&quot; as Stop
-    [*] --&gt; Open
-    Open --&gt; Cancel : Отмена заявки
-    Open --&gt; Plan : Назначить на потом
-    Plan --&gt; Open : Снять план
-    Plan --&gt; Road : Выезд
-    Open --&gt; Road : Выезд сразу
-    Road --&gt; Stop : Поломка
-    Road --&gt; Check : Возврат
-    Check --&gt; Done : Подтвердить
-</pre></section>
-<section class="card"><h2>Смены, отдых и отпуск</h2>
-<p>Смены можно повторить по дням недели. Отпуск одобряет диспетчер. Смены, рейсы и отсутствие видны в одном календаре.</p>
-<pre class="mermaid">
-flowchart TD
-    A[Выбрать водителя и даты] --&gt; B{Что планируем?}
-    B --&gt;|Смена| C[Выбрать дни и недели]
-    B --&gt;|Отдых| D[Указать дом или гостиницу]
-    B --&gt;|Отпуск| E[Проверить даты]
-    C --&gt; F{Есть конфликт?}
-    D --&gt; F
-    E --&gt; F
-    F --&gt;|Да| G[Изменить даты или назначения]
-    F --&gt;|Нет| H[Сохранить в графике]
-</pre></section>
-<section class="card"><h2>Планирование следующего рейса</h2>
-<p>Водитель вернётся в 14 часов. Ему можно заранее назначить поездку на 15 часов. Если он задержится, диспетчер дождётся его возвращения.</p>
-<pre class="mermaid">
-sequenceDiagram
-    actor D as Диспетчер
-    participant S as График
-    participant F as Автопарк
-    D-&gt;&gt;S: Выбрать водителя, машину и время
-    S-&gt;&gt;S: Проверить смену, вождение, отдых и отпуск
-    S--&gt;&gt;D: Сохранить план или сообщить о конфликте
-    D-&gt;&gt;F: Подтвердить выезд в назначенное время
-    F--&gt;&gt;D: Начать рейс или объяснить причину отказа
-</pre></section>
-<section class="card"><h2>Поломка в пути</h2>
-<p>При серьёзной поломке диспетчер организует эвакуацию. Водитель может вернуться раньше машины, поэтому прибытие каждого подтверждают отдельно.</p>
-<pre class="mermaid">
-flowchart TD
-    A{Можно продолжать рейс?}
-    A --&gt;|Да| B[Записать ремонт в пути]
-    B --&gt; C[Продолжить рейс]
-    A --&gt;|Нет| D[Прервать рейс]
-    D --&gt; E[Вернуть водителя]
-    D --&gt; F[Эвакуировать грузовик]
-    E --&gt; G[Подтвердить прибытие водителя]
-    F --&gt; H[Подтвердить доставку машины]
-    H --&gt; I[Направить на ТО]
-</pre></section>
-<section class="card"><h2>Связи в базе данных</h2>
-<p>Один водитель и один автомобиль могут выполнить много рейсов в разное время. Служебный рейс возможен без заявки. Настройки интервала ТО общие для парка и хранятся отдельно.</p>
-<pre class="mermaid">
-erDiagram
-    DRIVERS ||--o{ DRIVER_PERIOD : &quot;смены и отсутствие&quot;
-    DRIVERS ||--o{ DRIVER_CATEGORIES : &quot;права&quot;
-    DRIVERS ||--o{ TRIPS : &quot;выполняет&quot;
-    VEHICLES ||--o{ TRIPS : &quot;используется&quot;
-    VEHICLES ||--o{ MAINTENANCE_RECORDS : &quot;работы&quot;
-    TRIPS |o--o| SHIPMENT : &quot;заявка&quot;
-    DRIVERS ||--o{ TRIP_PLANS : &quot;график&quot;
-    VEHICLES ||--o{ TRIP_PLANS : &quot;план&quot;
-    TRIP_PLANS |o--o| SHIPMENT : &quot;бронь&quot;
 </pre></section>
 </body>
 </html>
