@@ -70,13 +70,16 @@ public class CityController {
 
     record TerminalDwell(long route, LocalDate date, long shift, int visit, boolean first, int minutes) {}
 
+    record StopAdjustment(long route, LocalDate date, long shift, int visit, Integer dwellMinutes, Integer travelMinutes) {}
+
     record State(List<Route> routes, List<Vehicle> vehicles, List<Driver> drivers,
-                 List<Shift> shifts, List<Event> events, List<Absence> absences, List<TerminalDwell> terminalDwells) {
+                 List<Shift> shifts, List<Event> events, List<Absence> absences, List<TerminalDwell> terminalDwells, List<StopAdjustment> stopAdjustments) {
         State {
             if (absences == null) absences = new ArrayList<>();
             if (terminalDwells == null) terminalDwells = new ArrayList<>();
+            if (stopAdjustments == null) stopAdjustments = new ArrayList<>();
         }
-        State() { this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()); }
+        State() { this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()); }
         long nextId() {
             return 1 + java.util.stream.LongStream.of(
                     routes.stream().mapToLong(Route::id).max().orElse(0),
@@ -125,6 +128,7 @@ public class CityController {
         switch (c.action) {
             case "route", "editRoute" -> saveRoute(s, c, now);
             case "terminalDwell" -> setTerminalDwell(s, c);
+            case "stopAdjustment" -> setStopAdjustment(s, c);
             case "routeSegment" -> updateRouteSegment(s, c);
             case "routeHours" -> updateRouteHours(s, c, now);
             case "vehicle" -> addVehicle(s, c);
@@ -172,6 +176,7 @@ public class CityController {
             checkRouteAssignments(s, updated, now);
             if (!old.stops.get(0).equals(stops.get(0)) || !old.stops.get(old.stops.size()-1).equals(stops.get(stops.size()-1)))
                 s.terminalDwells.removeIf(entry -> entry.route == id);
+            if (!old.stops.equals(stops)) s.stopAdjustments.removeIf(entry -> entry.route == id);
             replace(s.routes, old, updated);
         }
     }
@@ -190,6 +195,31 @@ public class CityController {
                 entry.shift == c.shift && entry.visit == c.visit && entry.first == c.firstTerminal);
         if (c.dwellMinutes != null)
             s.terminalDwells.add(new TerminalDwell(route.id, c.date, c.shift, c.visit, c.firstTerminal, c.dwellMinutes));
+    }
+
+    private void setStopAdjustment(State s, Command c) {
+        var route = route(s, c.id);
+        require(!route.archived && c.date != null && route.days.contains(c.date.getDayOfWeek().getValue()),
+                "Маршрут не работает в выбранный день");
+        require(c.shift != null && c.shift >= 0 && c.visit != null && c.visit >= 0 && c.visit <= 1440,
+                "Выберите остановку в расписании");
+        if (c.shift != 0 && (c.dwellMinutes != null || c.travelMinutes != null))
+            require(s.shifts.stream().anyMatch(x -> x.id == c.shift &&
+                vehicle(s, x.vehicle).route == route.id && c.date.equals(routeServiceDay(route, x)) &&
+                !Set.of("CANCELLED", "INTERRUPTED").contains(x.status)), "Смена на эту дату не найдена");
+        if (c.dwellMinutes != null) checkTravelMinutes(c.dwellMinutes);
+        if (c.travelMinutes != null) checkTravelMinutes(c.travelMinutes);
+
+        s.stopAdjustments.removeIf(entry -> entry.route == route.id && entry.date.equals(c.date) &&
+                entry.shift == c.shift && entry.visit == c.visit);
+        int stopsPerLeg = route.stops.size() - 1;
+        if (c.visit > 0 && c.visit % stopsPerLeg == 0) {
+            int terminalVisit = c.visit / stopsPerLeg;
+            s.terminalDwells.removeIf(entry -> entry.route == route.id && entry.date.equals(c.date) &&
+                    entry.shift == c.shift && entry.visit == terminalVisit);
+        }
+        if (c.dwellMinutes != null || c.travelMinutes != null)
+            s.stopAdjustments.add(new StopAdjustment(route.id, c.date, c.shift, c.visit, c.dwellMinutes, c.travelMinutes));
     }
 
     private void updateRouteSegment(State s, Command c) {

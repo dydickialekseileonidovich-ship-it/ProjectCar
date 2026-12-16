@@ -66,14 +66,19 @@
     </div>
     <p id="timetableRouteHint" class="hint"></p>
     <form id="terminalDwellForm" class="card" hidden>
-      <h2>Разовая стоянка</h2>
+      <h2>Разовая настройка остановки</h2>
       <p id="terminalDwellLabel"></p>
-      <label>Стоянка, минут<input id="terminalDwellMinutes" type="number" min="1" max="180" required></label>
+      <div class="pair">
+        <label>Стоянка, минут<input id="terminalDwellMinutes" type="number" min="1" max="180"></label>
+        <label><span id="stopTravelLabel">До следующей остановки, минут</span><input id="stopTravelMinutes" type="number" min="1" max="180"></label>
+      </div>
+      <p class="hint">Пустое поле возвращает обычное время. Изменение действует на выбранный проезд автобуса.</p>
       <button>Сохранить</button>
-      <button id="resetTerminalDwell" type="button" class="secondary">Вернуть обычную стоянку</button>
+      <button id="resetTerminalDwell" type="button" class="secondary">Сбросить оба значения</button>
       <button id="closeTerminalDwell" type="button" class="secondary">Закрыть</button>
     </form>
     <div id="arrivalRows" class="timetable-scroll"></div>
+    <details id="savedStops" hidden><summary>Сохранённые разовые изменения</summary><div id="savedStopRows"></div></details>
   </div>
   <div class="card">
     <h2>Выезды в депо перед пересменкой</h2>

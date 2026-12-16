@@ -428,49 +428,69 @@ function buildRuns(route, date, departure, cutoff, shiftId) {
     const terminal = route.stops.length - 1;
     const ring = route.stops[0] === route.stops[terminal];
     const travel = route.stops.slice(1).map((_,i) => route.segmentMinutes[i] ?? route.defaultTravelMinutes);
-    const legDuration = travel.reduce((sum,value) => sum + value, 0) + terminal - 1;
-    const overrides = new Map((state.terminalDwells || []).filter(d => d.route === route.id &&
-        d.date === date && d.shift === shiftId).map(d => [d.visit + ':' + d.first,d.minutes]));
+    const matchesRun = entry => entry.route === route.id && entry.date === date && entry.shift === shiftId;
+    const legacy = new Map(state.terminalDwells.filter(matchesRun).map(d => [d.visit * terminal,d.minutes]));
+    const adjustments = new Map(state.stopAdjustments.filter(matchesRun).map(d => [d.visit,d]));
+
+    function makeStop(stop, arrival, visit, direction) {
+        const adjustment = adjustments.get(visit);
+        const firstTerminal = stop === 0 || ring && stop === terminal;
+        const defaultDwell = visit === 0 ? 0 : firstTerminal ? route.firstDwell : stop === terminal ? route.lastDwell : 1;
+        const custom = adjustment?.dwellMinutes ?? legacy.get(visit);
+        const next = ring && stop === terminal ? 1 : stop + direction;
+        const defaultTravel = travel[ring && stop === terminal ? 0 : Math.min(stop,next)];
+        const customTravel = adjustment?.travelMinutes;
+        return {stop,arrival,visit,shiftId,next,defaultDwell,defaultTravel,custom,customTravel,
+            dwell:custom ?? defaultDwell, travel:customTravel ?? defaultTravel, departure:null};
+    }
+
     const rows = [];
-    let visit = 0;
+    let terminalStop = makeStop(0,departure,0,1);
     let direction = 1;
     let lastReady;
-    while (departure + legDuration <= cutoff) {
-        const start = direction === 1 ? 0 : terminal;
+    while (true) {
+        const begin = terminalStop.arrival + terminalStop.dwell;
         const end = direction === 1 ? terminal : 0;
-        if (!rows.length) rows.push({stop:start,arrival:null,departure,shiftId});
-        else {
-            const previous = rows.at(-1);
-            previous.departure = departure;
-            if (ring) rows.push({...previous,stop:0,arrival:null,visit:null,dwell:null});
-        }
-        let clock = departure;
-        for (let stop = start + direction; direction === 1 ? stop <= end : stop >= end; stop += direction) {
-            clock += travel[direction === 1 ? stop - 1 : stop];
-            if (stop === end) {
-                visit++;
-                const first = end === 0 || ring;
-                const custom = overrides.get(visit + ':' + first);
-                const dwell = custom ?? (first ? route.firstDwell : route.lastDwell);
-                rows.push({stop,arrival:clock,departure:null,shiftId,visit,first,custom,dwell});
-                lastReady = clock + dwell;
-                departure = lastReady;
-            } else {
-                rows.push({stop,arrival:clock,departure:clock+1,shiftId,dwell:1});
-                clock++;
+        const leg = [];
+        let previous = terminalStop;
+        let clock = begin;
+        for (let stop = (ring && previous.stop === terminal ? 0 : previous.stop) + direction;
+            direction === 1 ? stop <= end : stop >= end; stop += direction) {
+            clock += previous.travel;
+            const nextDirection = stop === end && !ring ? -direction : direction;
+            const current = makeStop(stop,clock,previous.visit+1,nextDirection);
+            leg.push(current);
+            previous = current;
+            if (stop !== end) {
+                clock += current.dwell;
+                current.departure = clock;
             }
         }
+        if (clock > cutoff) break;
+
+        terminalStop.departure = begin;
+        if (!rows.length) rows.push(terminalStop);
+        else if (ring) rows.push({...terminalStop,stop:0,arrival:null,visit:null,dwell:null});
+        rows.push(...leg);
+        terminalStop = previous;
+        lastReady = terminalStop.arrival + terminalStop.dwell;
         if (!ring) direction *= -1;
     }
+    if (rows[0] && !rows[0].dwell) rows[0] = {...rows[0],arrival:null,dwell:null};
     return {rows,lastReady};
 }
 
 function editTerminalVisit(route, date, row) {
-    selectedTerminalVisit = {id:route.id,date,shift:row.shiftId,visit:row.visit,firstTerminal:row.first};
-    $('terminalDwellLabel').textContent = route.stops[row.stop] + ' · прибытие ' + formatArrival(row.arrival) +
+    selectedTerminalVisit = {id:route.id,date,shift:row.shiftId,visit:row.visit};
+    const when = row.arrival === null ? 'отправление ' + formatArrival(row.departure) : 'прибытие ' + formatArrival(row.arrival);
+    $('terminalDwellLabel').textContent = route.stops[row.stop] + ' · ' + when +
         ' · ' + (row.shiftId ? '№ ' + vehicle(state.shifts.find(s => s.id === row.shiftId).vehicle).number : 'расчётный автобус');
-    $('terminalDwellMinutes').value = row.dwell;
-    $('resetTerminalDwell').hidden = row.custom === undefined;
+    $('terminalDwellMinutes').value = row.custom ?? '';
+    $('terminalDwellMinutes').placeholder = row.defaultDwell ? String(row.defaultDwell) : 'Без стоянки';
+    $('stopTravelLabel').textContent = 'До остановки «' + route.stops[row.next] + '», минут';
+    $('stopTravelMinutes').value = row.customTravel ?? '';
+    $('stopTravelMinutes').placeholder = String(row.defaultTravel);
+    $('resetTerminalDwell').hidden = row.custom == null && row.customTravel == null;
     $('terminalDwellForm').hidden = false;
     $('terminalDwellMinutes').focus();
 }
@@ -480,20 +500,38 @@ function closeTerminalVisit() {
     $('terminalDwellForm').hidden = true;
 }
 
-async function saveTerminalVisit(minutes) {
+async function saveTerminalVisit(dwellMinutes, travelMinutes) {
     if (!selectedTerminalVisit) return;
-    if (await save({action:'terminalDwell',...selectedTerminalVisit,dwellMinutes:minutes})) closeTerminalVisit();
+    if (await save({action:'stopAdjustment',...selectedTerminalVisit,dwellMinutes,travelMinutes})) closeTerminalVisit();
 }
 
 function terminalEditButton(route,date,row) {
-    const button = el('button','Стоянка разово','secondary');
+    const button = el('button','Изменить разово','secondary');
     button.type = 'button';
-    button.setAttribute('aria-label','Разовая стоянка · ' + route.stops[row.stop] + ' · ' + formatArrival(row.arrival));
+    button.setAttribute('aria-label','Изменить разово · ' + route.stops[row.stop] + ' · ' + formatArrival(row.arrival ?? row.departure));
     button.onclick = () => editTerminalVisit(route,date,row);
     return button;
 }
 
+function renderSavedStopAdjustments(route, date, rows) {
+    const entries = state.stopAdjustments.filter(change => change.route === route.id && change.date === date);
+    $('savedStops').hidden = !entries.length;
+    const items = entries.map(change => {
+        const stop = rows.find(row => row.shiftId === change.shift && row.visit === change.visit);
+        const shift = state.shifts.find(s => s.id === change.shift);
+        const title = shift ? 'Машина № ' + vehicle(shift.vehicle).number : 'Расчётный автобус';
+        const detail = stop ? route.stops[stop.stop] + ' · ' + formatArrival(stop.arrival ?? stop.departure) :
+            'Посещение № ' + (change.visit + 1) + ' сейчас вне расписания';
+        const minutes = [change.dwellMinutes == null ? '' : 'Стоянка · ' + change.dwellMinutes + ' мин',
+            change.travelMinutes == null ? '' : 'Проезд · ' + change.travelMinutes + ' мин'].filter(Boolean).join(' · ');
+        return row(title,[detail,minutes],action('Сбросить изменение',{action:'stopAdjustment',id:route.id,date,
+            shift:change.shift,visit:change.visit}));
+    });
+    list('savedStopRows',items,'Разовых изменений нет.');
+}
+
 function renderTimetable(resetStop = false) {
+    $('savedStops').hidden = true;
     const route = state.routes.find(r => String(r.id) === $('timetableRoute').value);
     const date = $('timetableDate').value;
     if (resetStop) $('timetableStop').replaceChildren();
@@ -550,6 +588,7 @@ function renderTimetable(resetStop = false) {
         rows.push(...buildRuns(route,date,first,last,0).rows);
         $('timetableRouteHint').textContent += ' · Пример для одного автобуса. Назначенных смен нет.';
     }
+    renderSavedStopAdjustments(route,date,rows);
     const shown = rows.filter(r => stopIndex === -1 || r.stop === stopIndex)
         .sort((a,b) => (a.arrival ?? a.departure) - (b.arrival ?? b.departure));
     const arrivals = shown.map(row => [
@@ -557,10 +596,11 @@ function renderTimetable(resetStop = false) {
         row.arrival === null ? '—' : formatArrival(row.arrival),
         row.dwell == null ? '—' : row.dwell + ' мин' + (row.custom !== undefined ? ' · разово' : ''),
         row.departure === null ? '—' : formatArrival(row.departure),
+        row.customTravel == null ? '—' : row.customTravel + ' мин · разово',
         row.shiftId ? '№ ' + vehicle(state.shifts.find(s => s.id === row.shiftId).vehicle).number : 'Расчётный автобус',
-        row.visit ? terminalEditButton(route,date,row) : ''
+        row.visit !== null ? terminalEditButton(route,date,row) : ''
     ]);
-    list('arrivalRows',arrivals.length ? [timetableTable(['Остановка','Прибытие','Стоянка','Отправление','Машина','Действие'],arrivals)] : [],
+    list('arrivalRows',arrivals.length ? [timetableTable(['Остановка','Прибытие','Стоянка','Отправление','Изменение проезда','Машина','Действие'],arrivals)] : [],
         'Нет прибытий по выбранным условиям.');
     list('depotRows',depot.length ? [timetableTable(['Машина','Водитель','Выезд в депо','Прибытие по плану','Прибытие по факту'],depot)] : [],
         'На эту дату нет смен для маршрута.');
@@ -759,10 +799,11 @@ $('timetableRoute').onchange = () => { closeTerminalVisit(); if (state) renderTi
 for (const id of ['timetableDate','timetableStop']) $(id).onchange = () => { closeTerminalVisit(); if (state) renderTimetable(); };
 $('cancelRouteEdit').onclick = () => editRoute(null);
 $('closeTerminalDwell').onclick = closeTerminalVisit;
-$('resetTerminalDwell').onclick = () => saveTerminalVisit(null);
+$('resetTerminalDwell').onclick = () => saveTerminalVisit(null,null);
 $('terminalDwellForm').onsubmit = async event => {
     event.preventDefault();
-    await saveTerminalVisit(Number($('terminalDwellMinutes').value));
+    const minutes = id => $(id).value === '' ? null : Number($(id).value);
+    await saveTerminalVisit(minutes('terminalDwellMinutes'),minutes('stopTravelMinutes'));
 };
 $('kind').onchange = vehicleRouteOptions;
 $('shiftVehicle').onchange = driverOptions;
