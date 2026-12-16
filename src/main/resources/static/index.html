@@ -25,8 +25,9 @@
   <div class="card"><h2>Требуют внимания</h2><div id="attention"></div></div>
 </section>
 <section id="routes" hidden class="split">
-  <form class="card" data-action="route">
-    <h2>Добавить маршрут</h2>
+  <form class="card" id="routeForm" data-action="route">
+    <h2 id="routeFormTitle">Добавить маршрут</h2>
+    <input type="hidden" name="id">
     <label>Номер маршрута<input required name="number" placeholder="Например, 12"></label>
     <label>Тип маршрута<select name="kind"><option value="BUS">Автобусный</option><option value="TROLLEY">Троллейбусный</option></select></label>
     <label>Остановки по порядку, каждая с новой строки<textarea required name="stops" rows="6" placeholder="Вокзал&#10;Площадь Победы&#10;Парк"></textarea></label>
@@ -38,7 +39,13 @@
     <label>Интервал отправлений, минут<input required type="number" min="1" max="180" name="interval" value="15"></label>
     <label>Время между остановками по умолчанию, минут<input required type="number" min="1" max="180" name="defaultTravelMinutes" value="15"></label>
     <label>От конечной до депо, минут<input required type="number" min="1" max="180" name="depotMinutes" value="10"></label>
-    <button>Добавить маршрут</button>
+    <div class="pair">
+      <label>Стоянка на начальной, минут<input required type="number" min="1" max="180" name="firstDwell" value="1"></label>
+      <label>Стоянка на конечной, минут<input required type="number" min="1" max="180" name="lastDwell" value="1"></label>
+    </div>
+    <p class="hint">На промежуточных остановках посадка занимает 1 минуту.</p>
+    <button id="submitRoute">Добавить маршрут</button>
+    <button id="cancelRouteEdit" type="button" class="secondary" hidden>Отмена</button>
   </form>
   <div class="card"><h2>Маршруты и остановки</h2>
     <div class="filters">
@@ -58,6 +65,14 @@
       <label>Остановка<select id="timetableStop"></select></label>
     </div>
     <p id="timetableRouteHint" class="hint"></p>
+    <form id="terminalDwellForm" class="card" hidden>
+      <h2>Разовая стоянка</h2>
+      <p id="terminalDwellLabel"></p>
+      <label>Стоянка, минут<input id="terminalDwellMinutes" type="number" min="1" max="180" required></label>
+      <button>Сохранить</button>
+      <button id="resetTerminalDwell" type="button" class="secondary">Вернуть обычную стоянку</button>
+      <button id="closeTerminalDwell" type="button" class="secondary">Закрыть</button>
+    </form>
     <div id="arrivalRows" class="timetable-scroll"></div>
   </div>
   <div class="card">
