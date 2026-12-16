@@ -34,6 +34,7 @@
     <fieldset><legend>Дни работы</legend><div class="days" id="routeDays"></div></fieldset>
     <div class="pair"><label>Начало движения<input required type="time" name="from" value="06:00"></label>
     <label>Конец движения<input required type="time" name="until" value="22:00"></label></div>
+    <p class="hint">Если время конца раньше начала, маршрут работает до следующего дня.</p>
     <label>Интервал отправлений, минут<input required type="number" min="1" max="180" name="interval" value="15"></label>
     <label>Время между остановками по умолчанию, минут<input required type="number" min="1" max="180" name="defaultTravelMinutes" value="15"></label>
     <button>Добавить маршрут</button>
@@ -69,14 +70,17 @@
   </div>
 </section>
 <section id="drivers" hidden class="split">
-  <form class="card" data-action="driver"><h2>Добавить водителя</h2>
+  <form class="card" id="driverForm" data-action="driver"><h2 id="driverFormTitle">Добавить водителя</h2>
+    <input type="hidden" name="id">
     <label>Фамилия и имя<input required name="name"></label>
+    <label>Серия и номер паспорта<input required name="passport" maxlength="32" autocomplete="off" placeholder="Например, MP1234567"></label>
     <fieldset><legend>Категории в удостоверении</legend><div class="days">
     <label><input type="checkbox" name="licenses" value="D"> D · автобус</label>
     <label><input type="checkbox" name="licenses" value="DE"> DE · сочленённый автобус</label>
     <label><input type="checkbox" name="licenses" value="I"> I · троллейбус</label>
     </div></fieldset>
-    <button>Добавить водителя</button>
+    <button id="submitDriver">Добавить водителя</button>
+    <button id="cancelDriverEdit" type="button" class="secondary" hidden>Отмена</button>
   </form>
   <div class="card"><h2>Водители</h2>
     <div class="filters">
@@ -90,11 +94,13 @@
 </section>
 <section id="shifts" hidden class="split">
   <form class="card" data-action="shift"><h2>Назначить смену</h2>
-    <label>Дата<input required type="date" name="date" id="shiftDate"></label>
+    <label>Дата начала смены<input required type="date" name="date" id="shiftDate"></label>
     <label>Транспорт<select required name="vehicle" id="shiftVehicle"></select></label>
+    <p class="hint" id="shiftRouteSummary"></p>
     <label>Водитель<select required name="driver" id="shiftDriver"></select></label>
     <div class="pair"><label>Начало<input required type="time" name="from" value="06:00"></label>
     <label>Конец<input required type="time" name="until" value="14:00"></label></div>
+    <p class="hint" id="shiftTimeSummary">Если конец раньше начала, смена закончится на следующий день.</p>
     <label class="inline"><input name="repeat" type="checkbox"> Повторить на рабочие дни маршрута в ближайшие 7 дней</label>
     <p class="hint">До 8 ч за смену, до 40 ч с понедельника по воскресенье, от 12 ч между сменами и два выходных в неделю. Для пересменки на конечной завершите первую смену и отметьте короткий осмотр перед выпуском.</p>
     <button>Назначить смену</button>

@@ -163,6 +163,41 @@ function routeTravel(route, open) {
     return details;
 }
 
+function hoursLabel(from, until) {
+    return time(from) + '–' + time(until) + (time(until) < time(from) ? ' (+1 день)' : '');
+}
+
+function endpoints(route) {
+    return 'Начало · ' + route.stops[0] + ' → Конец · ' + route.stops.at(-1);
+}
+
+function routeHours(route) {
+    const details = el('details',null,'route-travel');
+    details.append(el('summary','Изменить часы маршрута'));
+    const form = el('form');
+    const fields = el('div',null,'pair');
+    const inputs = [];
+    for (const [label,value] of [['Начало движения',route.from],['Конец движения',route.until]]) {
+        const field = el('label',label);
+        const input = el('input');
+        Object.assign(input,{type:'time',required:true,value:time(value)});
+        field.append(input);
+        fields.append(field);
+        inputs.push(input);
+    }
+    const button = el('button','Сохранить часы','secondary');
+    form.append(fields,button);
+    form.onsubmit = async event => {
+        event.preventDefault();
+        button.disabled = true;
+        try {
+            await save({action:'routeHours',id:route.id,from:inputs[0].value,until:inputs[1].value});
+        } finally { button.disabled = false; }
+    };
+    details.append(form);
+    return details;
+}
+
 function renderRoutes() {
     const open = new Set([...$('routeList').querySelectorAll('details[open]')].map(node => Number(node.dataset.route)));
     const query = searchText($('routeSearch').value);
@@ -173,13 +208,32 @@ function renderRoutes() {
         const item = el('article');
         item.append(row('Маршрут ' + r.number,[
             r.trolley ? 'Троллейбусный' : 'Автобусный',
-            [...r.days].sort().map(d => days[d-1]).join(', ') + ' · ' + time(r.from) + '–' + time(r.until) + ' · отправления каждые ' + r.interval + ' мин',
+            [...r.days].sort().map(d => days[d-1]).join(', ') + ' · ' + hoursLabel(r.from,r.until) + ' · отправления каждые ' + r.interval + ' мин',
+            endpoints(r),
             r.stops.join(' → ')
         ],action('Удалить',{action:'archiveRoute',id:r.id},'remove','Убрать маршрут из списка?')));
-        item.append(routeTravel(r,open.has(r.id)));
+        item.append(routeHours(r),routeTravel(r,open.has(r.id)));
         return item;
     });
     list('routeList',routes,available(state.routes).length ? 'Маршруты по этим условиям не найдены.' : 'Добавьте маршрут с остановками.');
+}
+
+function driverLabel(driver) {
+    const duplicate = state.drivers.some(d => d.id !== driver.id && searchText(d.name) === searchText(driver.name));
+    return duplicate ? driver.name + ' · № ' + driver.id : driver.name;
+}
+
+function editDriver(driver) {
+    const form = $('driverForm');
+    form.dataset.action = driver ? 'editDriver' : 'driver';
+    form.elements.id.value = driver?.id ?? '';
+    form.elements.name.value = driver?.name ?? '';
+    form.elements.passport.value = driver?.passport ?? '';
+    for (const input of form.querySelectorAll('[name="licenses"]')) input.checked = !!driver?.licenses.includes(input.value);
+    $('driverFormTitle').textContent = driver ? 'Изменить водителя' : 'Добавить водителя';
+    $('submitDriver').textContent = driver ? 'Сохранить изменения' : 'Добавить водителя';
+    $('cancelDriverEdit').hidden = !driver;
+    if (driver) form.elements.name.focus();
 }
 
 function renderDrivers() {
@@ -188,11 +242,17 @@ function renderDrivers() {
     const entries = drivers.filter(d => searchText(d.name).includes(query) &&
         (!$('driverFilterLicense').value || d.licenses.includes($('driverFilterLicense').value)));
     entries.sort((a,b) => compareText(a.name,b.name));
-    list('driverList',entries.map(d => row(d.name,[
+    list('driverList',entries.map(d => {
+        const edit = el('button','Изменить','secondary');
+        edit.type = 'button';
+        edit.onclick = () => editDriver(d);
+        return row(driverLabel(d),[
         'Права · ' + d.licenses.join(', '),
+        d.passport ? 'Паспорт · ••••' + d.passport.slice(-4) : 'Паспорт ещё не указан',
         state.shifts.some(s => s.driver === d.id && s.status === 'ACTIVE') ? 'На линии' :
             state.shifts.some(s => s.driver === d.id && s.date === today && s.status === 'PLANNED') ? 'Есть назначение сегодня' : 'Свободен от линии'
-    ],action('Удалить',{action:'archiveDriver',id:d.id},'remove','Убрать водителя из списка?'))),drivers.length ? 'Водители по этим условиям не найдены.' : 'Добавьте водителя.');
+    ],edit,action('Удалить',{action:'archiveDriver',id:d.id},'remove','Убрать водителя из списка?'));
+    }),drivers.length ? 'Водители по этим условиям не найдены.' : 'Добавьте водителя.');
 }
 
 function shiftRow(s) {
@@ -210,10 +270,10 @@ function shiftRow(s) {
         };
         buttons.push(incident);
     }
-    return row(driver(s.driver).name + ' · ' + labels[s.status],[
-        dateText(s.date) + ' · ' + time(s.from) + '–' + time(s.until),
+    return row(driverLabel(driver(s.driver)) + ' · ' + labels[s.status],[
+        dateText(s.date) + ' · ' + hoursLabel(s.from,s.until),
         vehicleLabel(vehicle(s.vehicle)),
-        s.ended ? 'Фактическое окончание · ' + s.ended.slice(11,16) : ''
+        s.ended ? 'Фактическое окончание · ' + dateText(s.ended.slice(0,10)) + ' ' + s.ended.slice(11,16) : ''
     ],...buttons);
 }
 
@@ -276,15 +336,26 @@ function renderAbsences() {
             };
             buttons.push(showWeek);
         }
-        return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),details,...buttons);
+        return row(driverLabel(driver(a.driver)) + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),details,...buttons);
     });
     list('absenceList', rows, state.absences.length ? 'Отсутствия по этим условиям не найдены.' : 'Отпусков и больничных пока нет.');
 }
 
 function driverOptions() {
     const selected = vehicle(Number($('shiftVehicle').value));
-    fill('shiftDriver',available(state.drivers).filter(d => selected && d.licenses.includes(kinds[selected.kind][1]) && !absenceAt(d.id,$('shiftDate').value)),
-        d => d.name,'Нет доступных водителей с нужными правами');
+    const selectedRoute = selected && route(selected.route);
+    $('shiftRouteSummary').textContent = selectedRoute ? endpoints(selectedRoute) + ' · ' +
+        hoursLabel(selectedRoute.from,selectedRoute.until) : '';
+    const form = $('shiftDate').form;
+    const start = form.elements.from.value;
+    const end = form.elements.until.value;
+    const date = $('shiftDate').value;
+    const overnight = start && end && end < start;
+    $('shiftTimeSummary').textContent = overnight && date ? 'Окончание ' + dateText(plusDays(date,1)) + ' в ' + end :
+        'Если конец раньше начала, смена закончится на следующий день.';
+    const followingDate = overnight && end !== '00:00' && date ? plusDays(date,1) : date;
+    fill('shiftDriver',available(state.drivers).filter(d => selected && d.licenses.includes(kinds[selected.kind][1]) &&
+        !absenceAt(d.id,date) && !absenceAt(d.id,followingDate)),driverLabel,'Нет доступных водителей с нужными правами');
 }
 
 function plusDays(date, n) {
@@ -294,11 +365,29 @@ function plusDays(date, n) {
 }
 function minuteOfDay(t) { return Number(t.slice(0,2))*60 + Number(t.slice(3,5)); }
 
+function shiftBounds(shift) {
+    const endDate = time(shift.until) < time(shift.from) ? plusDays(shift.date,1) : shift.date;
+    return {
+        start: shift.started?.slice(0,16) || shift.date + 'T' + time(shift.from),
+        end: shift.ended?.slice(0,16) || endDate + 'T' + time(shift.until)
+    };
+}
+
+function shiftPart(shift, date) {
+    const {start,end} = shiftBounds(shift);
+    const dayStart = date + 'T00:00';
+    const dayEnd = plusDays(date,1) + 'T00:00';
+    const from = start > dayStart ? start : dayStart;
+    const until = end < dayEnd ? end : dayEnd;
+    if (until <= from) return null;
+    return {from:from.slice(11), until:until === dayEnd ? '24:00' : until.slice(11)};
+}
+
 function renderWeek() {
     const date = $('viewDate').value || today;
     const monday = plusDays(date,-((new Date(date + 'T00:00:00Z').getUTCDay()+6)%7));
     const dates = days.map((_,i) => plusDays(monday,i));
-    const weekShifts = state.shifts.filter(s => dates.includes(s.date) && matching('weekDriver',s.driver))
+    const weekShifts = state.shifts.filter(s => matching('weekDriver',s.driver) && (dates.includes(s.date) || dates.some(date => shiftPart(s,date))))
         .sort((a,b) => (a.date+a.from).localeCompare(b.date+b.from));
     const activeDrivers = state.drivers.filter(d => matching('weekDriver',d.id) && (!d.archived ||
         weekShifts.some(s => s.driver === d.id) || state.absences.some(a => a.driver === d.id && a.status === 'APPROVED' &&
@@ -310,19 +399,21 @@ function renderWeek() {
     for (const d of activeDrivers) {
         const line = table.createTBody().insertRow();
         const shifts = weekShifts.filter(s => s.driver === d.id && s.status !== 'CANCELLED');
-        const minutes = shifts.reduce((sum,s) => sum + Math.max(0,minuteOfDay(s.ended?.slice(11) || s.until)
-            - minuteOfDay(s.started?.slice(11) || s.from)),0);
-        const name = el('th',d.name);
+        const minutes = dates.reduce((sum,date) => sum + shifts.reduce((daily,shift) => {
+            const part = shiftPart(shift,date);
+            return daily + (part ? minuteOfDay(part.until) - minuteOfDay(part.from) : 0);
+        },0),0);
+        const name = el('th',driverLabel(d));
         name.append(el('small',Math.floor(minutes/60) + ' ч ' + minutes%60 + ' мин'));
         line.append(name);
         for (const day of dates) {
             const cell = line.insertCell();
-            const daily = shifts.filter(s => s.date === day);
+            const daily = shifts.map(s => ({s,part:shiftPart(s,day)})).filter(entry => entry.part);
             const absence = absenceAt(d.id,day);
             if (absence) cell.append(el('strong',absence.kind === 'SICK' ? 'Больничный' : 'Отпуск'));
             else if (!daily.length) cell.append(el('span','Выходной','off'));
-            for (const s of daily) {
-                cell.append(el('span',time(s.from)+'–'+time(s.until)),el('small','№ '+route(vehicle(s.vehicle).route).number+' · '+labels[s.status]));
+            for (const {s,part} of daily) {
+                cell.append(el('span',part.from+'–'+part.until),el('small','№ '+route(vehicle(s.vehicle).route).number+' · '+labels[s.status]));
             }
         }
     }
@@ -354,7 +445,7 @@ function renderEvents() {
 
 function refreshFilterOptions() {
     const drivers = [...state.drivers].sort((a,b) => compareText(a.name,b.name));
-    const driverName = d => d.name + (d.archived ? ' · архив' : '');
+    const driverName = d => driverLabel(d) + (d.archived ? ' · архив' : '');
     fillFilter('weekDriver',drivers,driverName,'Все водители');
     fillFilter('absenceFilterDriver',drivers,driverName,'Все водители');
     const routes = [...state.routes].sort((a,b) => compareText(a.number,b.number));
@@ -378,7 +469,7 @@ function render() {
     fill('workVehicle',vehicles,vehicleLabel);
     driverOptions();
     refreshFilterOptions();
-    fill('absenceDriver',available(state.drivers),d => d.name,'Сначала добавьте водителя');
+    fill('absenceDriver',available(state.drivers),driverLabel,'Сначала добавьте водителя');
     showAllowance();
     renderRoutes();
     renderDrivers();
@@ -444,7 +535,7 @@ for (const form of document.querySelectorAll('form[data-action]')) {
                 return;
             }
         }
-        if (command.action === 'driver') command.licenses = data.getAll('licenses');
+        if (command.action === 'driver' || command.action === 'editDriver') command.licenses = data.getAll('licenses');
         if (command.action === 'route') {
             command.stops = command.stops.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
             command.days = data.getAll('days').map(Number);
@@ -458,7 +549,7 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         try {
             if (await save(command)) {
                 if (command.action === 'vehicle' || command.action === 'route') form.elements.number.value = '';
-                if (command.action === 'driver') form.elements.name.value = '';
+                if (command.action === 'driver' || command.action === 'editDriver') editDriver(null);
                 if ('note' in command) form.elements.note.value = '';
             }
         } finally { button.disabled = false; }
@@ -481,6 +572,8 @@ for (const [redraw, controls] of filterBindings) {
     for (const id of controls) $(id).addEventListener('input',() => { if (state) redraw(); });
 }
 $('shiftDate').onchange = driverOptions;
+for (const name of ['from','until']) $('shiftDate').form.elements[name].oninput = driverOptions;
+$('cancelDriverEdit').onclick = () => editDriver(null);
 $('absenceDriver').onchange = showAllowance;
 $('absenceKind').onchange = showAllowance;
 $('absenceFrom').onchange = showAllowance;

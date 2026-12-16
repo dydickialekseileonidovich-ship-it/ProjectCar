@@ -34,11 +34,12 @@ public class CityController {
     }
     record Vehicle(long id, String number, Kind kind, long route, LocalDate serviceDue,
                    boolean inspection, boolean broken, boolean archived) {}
-    record Driver(long id, String name, Set<String> licenses, boolean archived) {}
+    record Driver(long id, String name, Set<String> licenses, boolean archived, String passport) {}
     record Shift(long id, long vehicle, long driver, LocalDate date, LocalTime from, LocalTime until,
                  String status, LocalDateTime started, LocalDateTime ended) {
         LocalDateTime start() { return date.atTime(from); }
-        LocalDateTime end() { return date.atTime(until); }
+        LocalDateTime end() { return windowEnd(date, from, until); }
+        LocalDate lastWorkDate() { return end().minusNanos(1).toLocalDate(); }
         boolean scheduled() { return status.equals("PLANNED") || status.equals("ACTIVE"); }
     }
     record Event(LocalDateTime time, long vehicle, String action, String note) {}
@@ -81,7 +82,7 @@ public class CityController {
     record Command(String action, Long id, Long route, Long vehicle, Long driver, String number,
                    String name, String kind, List<String> stops, Set<Integer> days, Set<String> licenses,
                    LocalDate date, LocalTime from, LocalTime until, Integer interval, String note,
-                   Boolean repeat, LocalDate endDate, Integer defaultTravelMinutes, Integer segment, Integer travelMinutes) {}
+                   Boolean repeat, LocalDate endDate, Integer defaultTravelMinutes, Integer segment, Integer travelMinutes, String passport) {}
 
     public CityController(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
@@ -116,8 +117,9 @@ public class CityController {
         switch (c.action) {
             case "route" -> addRoute(s, c);
             case "routeSegment" -> updateRouteSegment(s, c);
+            case "routeHours" -> updateRouteHours(s, c, now);
             case "vehicle" -> addVehicle(s, c);
-            case "driver" -> addDriver(s, c);
+            case "driver", "editDriver" -> saveDriver(s, c, now);
             case "shift" -> addShifts(s, c, now);
             case "requestVacation", "recordVacation", "recordSick" -> addAbsence(s, c, now);
             case "cancelAbsence" -> cancelAbsence(s, c.id, now.toLocalDate());
@@ -158,6 +160,21 @@ public class CityController {
                 route.from, route.until, route.interval, false, route.defaultTravelMinutes, minutes));
     }
 
+    private void updateRouteHours(State s, Command c, LocalDateTime now) {
+        var route = route(s, c.id);
+        require(!route.archived, "Маршрут удалён");
+        validHours(c.from, c.until);
+        var updated = new Route(route.id, route.number, route.trolley, route.stops, route.days,
+                c.from, c.until, route.interval, false, route.defaultTravelMinutes, route.segmentMinutes);
+        for (var shift : s.shifts) {
+            if (!shift.scheduled() || !shift.end().isAfter(now) || vehicle(s, shift.vehicle).route != route.id) continue;
+            var day = routeServiceDay(updated, shift);
+            require(day != null && updated.days.contains(day.getDayOfWeek().getValue()),
+                    "Новое время не покрывает назначенную смену от " + shift.date + ". Сначала измените назначения");
+        }
+        replace(s.routes, route, updated);
+    }
+
     private static void checkTravelMinutes(int minutes) {
         require(minutes >= 1 && minutes <= 180, "Время проезда должно быть от 1 до 180 минут");
     }
@@ -173,9 +190,25 @@ public class CityController {
         s.vehicles.add(new Vehicle(s.nextId(), number, kind, route.id, c.date, false, false, false));
     }
 
-    private void addDriver(State s, Command c) {
+    private void saveDriver(State s, Command c, LocalDateTime now) {
         require(c.licenses != null && !c.licenses.isEmpty() && Set.of("D","DE","I").containsAll(c.licenses), "Укажите категории прав");
-        s.drivers.add(new Driver(s.nextId(), required(c.name, "Введите имя водителя"), c.licenses, false));
+        String passport = required(c.passport, "Введите серию и номер паспорта")
+                .toUpperCase(Locale.ROOT).replaceAll("[\\s-]", "");
+        require(passport.matches("[\\p{L}\\p{N}]{5,24}"), "Введите серию и номер паспорта буквами и цифрами");
+        var old = c.action.equals("editDriver") ? driver(s, c.id) : null;
+        require(old == null || !old.archived, "Водитель удалён");
+        long id = old == null ? s.nextId() : old.id;
+        require(s.drivers.stream().noneMatch(d -> d.id != id && passport.equals(d.passport)),
+                "Водитель с таким паспортом уже есть в базе");
+        if (old != null) {
+            require(s.shifts.stream().noneMatch(x -> x.driver == id &&
+                    (x.status.equals("ACTIVE") || x.status.equals("PLANNED") && x.end().isAfter(now)) &&
+                    !c.licenses.contains(vehicle(s, x.vehicle).kind.license)),
+                    "Эта категория нужна для назначенной смены. Сначала измените или отмените назначение");
+        }
+        var updated = new Driver(id, required(c.name, "Введите имя водителя"), c.licenses, false, passport);
+        if (old == null) s.drivers.add(updated);
+        else replace(s.drivers, old, updated);
     }
 
     private void addShifts(State s, Command c, LocalDateTime now) {
@@ -186,18 +219,20 @@ public class CityController {
         require(d.licenses.contains(v.kind.license), "Для этого транспорта нужны права категории " + v.kind.license);
         validHours(c.from, c.until);
         require(c.date != null && !c.date.isBefore(now.toLocalDate()), "Укажите сегодняшнюю или будущую дату");
-        require(!c.from.isBefore(r.from) && !c.until.isAfter(r.until), "Смена выходит за часы работы маршрута");
-        require(Duration.between(c.from,c.until).toMinutes() <= 480, "Учебный лимит смены — 8 часов");
+
         long count = 0;
         for (int i = 0; i < (Boolean.TRUE.equals(c.repeat) ? 7 : 1); i++) {
             var date = c.date.plusDays(i);
-            if (!r.days.contains(date.getDayOfWeek().getValue())) {
+            var shift = new Shift(s.nextId(), v.id, d.id, date, c.from, c.until, "PLANNED", null, null);
+            require(!shift.end().isAfter(shift.start().plusHours(8)), "Учебный лимит смены — 8 часов");
+            var serviceDay = routeServiceDay(r, shift);
+            require(serviceDay != null, "Смена выходит за часы работы маршрута");
+            if (!r.days.contains(serviceDay.getDayOfWeek().getValue())) {
                 require(Boolean.TRUE.equals(c.repeat), "Маршрут в этот день не работает");
                 continue;
             }
-            var shift = new Shift(s.nextId(), v.id, d.id, date, c.from, c.until, "PLANNED", null, null);
             require(!shift.start().isBefore(now), "Начало смены уже прошло");
-            checkHours(s, shift, null);
+            checkHours(s, shift, null, now);
             for (var existing : s.shifts) {
                 if (existing.scheduled() && existing.vehicle == v.id && overlaps(shift.start(), shift.end(), existing.start(), existing.end()))
                     throw new IllegalArgumentException("Автобус уже назначен на это время");
@@ -208,30 +243,58 @@ public class CityController {
         require(count > 0, "В выбранном периоде маршрут не работает");
     }
 
-    private void checkHours(State s, Shift candidate, Long skip) {
+    private LocalDate routeServiceDay(Route route, Shift shift) {
+        for (LocalDate day : List.of(shift.date, shift.date.minusDays(1))) {
+            if (!shift.start().isBefore(day.atTime(route.from)) &&
+                    !shift.end().isAfter(windowEnd(day, route.from, route.until))) return day;
+        }
+        return null;
+    }
+
+    private record WorkWindow(LocalDateTime start, LocalDateTime end) {}
+
+    private void checkHours(State s, Shift candidate, Long skip, LocalDateTime now) {
         for (var absence : s.absences) {
-            if (absence.driver == candidate.driver && absence.status == AbsenceStatus.APPROVED && absence.covers(candidate.date))
+            if (absence.driver == candidate.driver && absence.status == AbsenceStatus.APPROVED &&
+                    absence.overlaps(candidate.date, candidate.lastWorkDate()))
                 throw new IllegalArgumentException((absence.kind == AbsenceKind.SICK ? "Водитель на больничном" : "Водитель в отпуске")
                         + " (" + absence.from + " — " + absence.until + ")");
         }
-        LocalDate monday = candidate.date.with(DayOfWeek.MONDAY);
-        long minutes = Duration.between(candidate.start(), candidate.end()).toMinutes();
-        Set<LocalDate> workDays = new HashSet<>();
-        workDays.add(candidate.date);
+        var work = new ArrayList<WorkWindow>();
+        work.add(new WorkWindow(candidate.start(), candidate.end()));
         for (var other : s.shifts) {
             if (other.driver != candidate.driver || Objects.equals(other.id, skip) || other.status.equals("CANCELLED")) continue;
-            if (other.status.equals("PLANNED") && other.end().isBefore(LocalDateTime.now(MINSK))) continue;
-            var start = other.started != null && other.started.isBefore(other.start()) ? other.started : other.start();
+            if (other.status.equals("PLANNED") && !other.end().isAfter(now)) continue;
+            var start = other.started != null ? other.started : other.start();
             var end = other.ended != null ? other.ended : other.end();
-            if (end.isBefore(start)) continue;
+            if (other.status.equals("ACTIVE") && now.isAfter(end)) end = now;
+            if (!end.isAfter(start)) continue;
             require(!overlaps(candidate.start().minusHours(12), candidate.end().plusHours(12), start, end),
                     "У водителя другая смена или не хватает 12 часов отдыха");
-            if (!other.date.isBefore(monday) && other.date.isBefore(monday.plusDays(7))) {
-                minutes += Duration.between(start, end).toMinutes();
-                workDays.add(other.date);
-            }
+            work.add(new WorkWindow(start, end));
         }
-        require(workDays.size() <= 5, "Оставьте водителю два выходных в этой неделе");
+        LocalDate monday = candidate.date.with(DayOfWeek.MONDAY);
+        checkWeek(work, monday);
+        if (!candidate.lastWorkDate().isBefore(monday.plusDays(7))) checkWeek(work, monday.plusDays(7));
+    }
+
+    private void checkWeek(List<WorkWindow> work, LocalDate monday) {
+        long minutes = 0;
+        int workDays = 0;
+        for (int i = 0; i < 7; i++) {
+            var day = monday.plusDays(i).atStartOfDay();
+            var next = day.plusDays(1);
+            long daily = 0;
+            for (var window : work) {
+                if (!overlaps(window.start, window.end, day, next)) continue;
+                var start = window.start.isBefore(day) ? day : window.start;
+                var end = window.end.isAfter(next) ? next : window.end;
+                daily += Duration.between(start, end).toMinutes();
+            }
+            if (daily > 0) workDays++;
+            minutes += daily;
+        }
+        require(workDays <= 5, "Оставьте водителю два выходных в этой неделе");
         require(minutes <= 2400, "Запланировано больше 40 часов за неделю");
     }
 
@@ -247,7 +310,8 @@ public class CityController {
                 require(old.status.equals("PLANNED") && !now.isBefore(old.start()) && now.isBefore(old.end()), "Смену можно начать в её плановое время");
                 require(!v.archived && !v.broken && !v.inspection && v.serviceDue.isAfter(now.toLocalDate()), "Транспорт ждёт осмотра, ремонта или ТО");
                 require(s.shifts.stream().noneMatch(x -> x.status.equals("ACTIVE") && (x.vehicle == v.id || x.driver == old.driver)), "Транспорт или водитель уже на линии");
-                checkHours(s, old, old.id);
+                require(driver(s, old.driver).licenses.contains(v.kind.license), "У водителя нет нужной категории прав");
+                checkHours(s, old, old.id, now);
                 status = "ACTIVE";
                 started = now;
             }
@@ -303,7 +367,7 @@ public class CityController {
 
     private boolean conflictsWithPlannedShift(Shift shift, Absence absence, LocalDate today) {
         return shift.driver == absence.driver && shift.status.equals("PLANNED") &&
-                !shift.date.isBefore(today) && absence.covers(shift.date);
+                !shift.lastWorkDate().isBefore(today) && absence.overlaps(shift.date, shift.lastWorkDate());
     }
 
     private void cancelAbsenceShifts(State s, Absence absence, LocalDate today) {
@@ -387,7 +451,7 @@ public class CityController {
             default -> {
                 var d = driver(s,c.id);
                 require(s.shifts.stream().noneMatch(x -> x.driver == d.id && x.scheduled()), "Сначала завершите или отмените назначения водителя");
-                replace(s.drivers,d,new Driver(d.id,d.name,d.licenses,true));
+                replace(s.drivers,d,new Driver(d.id,d.name,d.licenses,true,d.passport));
             }
         }
     }
@@ -398,7 +462,12 @@ public class CityController {
     private static boolean overlaps(LocalDateTime a, LocalDateTime b, LocalDateTime c, LocalDateTime d) { return a.isBefore(d) && c.isBefore(b); }
     private static <T> void replace(List<T> items,T old,T changed) { items.set(items.indexOf(old),changed); }
     private static void require(boolean valid,String message) { if (!valid) throw new IllegalArgumentException(message); }
-    private static void validHours(LocalTime from, LocalTime until) { require(from != null && until != null && until.isAfter(from), "Конец должен быть позже начала в тот же день"); }
+    private static void validHours(LocalTime from, LocalTime until) {
+        require(from != null && until != null && !until.equals(from), "Укажите разное время начала и окончания");
+    }
+    private static LocalDateTime windowEnd(LocalDate date, LocalTime from, LocalTime until) {
+        return (until.isBefore(from) ? date.plusDays(1) : date).atTime(until);
+    }
     private static String required(String value,String message) {
         require(value != null && !value.isBlank() && value.strip().length() <= 240, message + " (до 240 символов)");
         return value.strip();
