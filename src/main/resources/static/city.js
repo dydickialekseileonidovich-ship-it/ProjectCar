@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const sections = {overview:'Обзор смены', routes:'Маршруты', fleet:'Транспорт', drivers:'Водители',
+const sections = {overview:'Обзор смены', routes:'Маршруты', timetable:'Прибытие на остановки', fleet:'Транспорт', drivers:'Водители',
     shifts:'График работы', absences:'Отпуск и больничные', service:'ТО и происшествия'};
 const kinds = {
     BUS:['Обычный автобус','D'], ARTICULATED:['Автобус-гармошка','DE'],
@@ -173,7 +173,7 @@ function endpoints(route) {
 
 function routeHours(route) {
     const details = el('details',null,'route-travel');
-    details.append(el('summary','Изменить часы маршрута'));
+    details.append(el('summary','Изменить часы маршрута и время до депо'));
     const form = el('form');
     const fields = el('div',null,'pair');
     const inputs = [];
@@ -185,13 +185,17 @@ function routeHours(route) {
         fields.append(field);
         inputs.push(input);
     }
+    const depotLabel = el('label','От конечной до депо, минут');
+    const depot = el('input');
+    Object.assign(depot,{type:'number',min:1,max:180,required:true,value:route.depotMinutes});
+    depotLabel.append(depot);
     const button = el('button','Сохранить часы','secondary');
-    form.append(fields,button);
+    form.append(fields,depotLabel,button);
     form.onsubmit = async event => {
         event.preventDefault();
         button.disabled = true;
         try {
-            await save({action:'routeHours',id:route.id,from:inputs[0].value,until:inputs[1].value});
+            await save({action:'routeHours',id:route.id,from:inputs[0].value,until:inputs[1].value,depotMinutes:Number(depot.value)});
         } finally { button.disabled = false; }
     };
     details.append(form);
@@ -206,12 +210,19 @@ function renderRoutes() {
     entries.sort((a,b) => ($('routeSort').value === 'interval' ? a.interval - b.interval : 0) || compareText(a.number,b.number));
     const routes = entries.map(r => {
         const item = el('article');
+        const timetable = el('button','Прибытие','secondary');
+        timetable.type = 'button';
+        timetable.onclick = () => {
+            $('timetableRoute').value = String(r.id);
+            renderTimetable(true);
+            location.hash = 'timetable';
+        };
         item.append(row('Маршрут ' + r.number,[
             r.trolley ? 'Троллейбусный' : 'Автобусный',
             [...r.days].sort().map(d => days[d-1]).join(', ') + ' · ' + hoursLabel(r.from,r.until) + ' · отправления каждые ' + r.interval + ' мин',
             endpoints(r),
             r.stops.join(' → ')
-        ],action('Удалить',{action:'archiveRoute',id:r.id},'remove','Убрать маршрут из списка?')));
+        ],timetable,action('Удалить',{action:'archiveRoute',id:r.id},'remove','Убрать маршрут из списка?')));
         item.append(routeHours(r),routeTravel(r,open.has(r.id)));
         return item;
     });
@@ -259,7 +270,7 @@ function shiftRow(s) {
     const buttons = [];
     if (s.status === 'PLANNED') buttons.push(action('Выпустить',{action:'start',id:s.id}), action('Отменить',{action:'cancel',id:s.id}));
     if (s.status === 'ACTIVE') {
-        buttons.push(action('Завершить смену',{action:'finish',id:s.id}));
+        buttons.push(action('Подтвердить прибытие в депо',{action:'finish',id:s.id}));
         const incident = el('button','Сообщить о ЧП','remove');
         incident.type = 'button';
         incident.onclick = () => {
@@ -373,6 +384,85 @@ function shiftBounds(shift) {
     };
 }
 
+function timetableTable(headers, rows) {
+    const table = el('table');
+    const head = table.createTHead().insertRow();
+    for (const header of headers) head.append(el('th',header));
+    const body = table.createTBody();
+    for (const values of rows) {
+        const line = body.insertRow();
+        for (const value of values) line.insertCell().textContent = value;
+    }
+    return table;
+}
+
+function stopOffsets(route) {
+    const offsets = [0];
+    for (let i = 0; i < route.stops.length - 1; i++)
+        offsets.push(offsets[i] + (route.segmentMinutes[i] ?? route.defaultTravelMinutes));
+    return offsets;
+}
+
+function renderTimetable(resetStop = false) {
+    const route = state.routes.find(r => String(r.id) === $('timetableRoute').value);
+    const date = $('timetableDate').value;
+    if (resetStop) $('timetableStop').replaceChildren();
+    fill('timetableStop',route ? route.stops.map((name,id) => ({id,name})) : [],
+        stop => (stop.id + 1) + '. ' + stop.name,'Сначала выберите маршрут');
+    $('timetableRouteHint').textContent = route
+        ? 'Расчётное время · ' + hoursLabel(route.from,route.until) + ' · до депо ' + route.depotMinutes + ' мин'
+        : '';
+    if (!route || !date) {
+        list('arrivalRows',[],'Выберите маршрут и дату.');
+        list('depotRows',[],'Выберите маршрут и дату.');
+        return;
+    }
+    const weekday = new Date(date+'T00:00Z').getUTCDay() || 7;
+    if (!route.days.includes(weekday)) {
+        list('arrivalRows',[],'В этот день маршрут не работает.');
+        list('depotRows',[],'В этот день маршрут не работает.');
+        return;
+    }
+
+    const first = minuteOfDay(route.from);
+    const last = minuteOfDay(route.until) + (time(route.until) < time(route.from) ? 1440 : 0);
+    const midnight = Date.parse(date+'T00:00Z');
+    const minute = timestamp => (Date.parse(timestamp+'Z') - midnight) / 60000;
+    const assignments = state.shifts.filter(s => vehicle(s.vehicle).route === route.id &&
+        ['PLANNED','ACTIVE','DONE'].includes(s.status)).map(s => {
+        const start = minute(s.date+'T'+time(s.from));
+        const end = minute(s.date+'T'+time(s.until)) + (time(s.until) < time(s.from) ? 1440 : 0);
+        return {shift:s,start,end,leaveForDepot:end-route.depotMinutes};
+    }).filter(a => a.start >= first && a.end <= last)
+        .sort((a,b) => a.leaveForDepot-b.leaveForDepot || a.start-b.start);
+
+    const offsets = stopOffsets(route);
+    const travel = offsets.at(-1);
+    const stopIndex = Number($('timetableStop').value);
+    const returnMinutes = route.stops[0] === route.stops.at(-1) ? 0 : travel;
+    const nextDepartureByShift = new Map();
+    const arrivals = [];
+    for (let departure = first; departure + travel <= last; departure += route.interval) {
+        const atTerminus = departure + travel;
+        const selected = assignments.find(a => departure >= a.start && atTerminus <= a.leaveForDepot &&
+            departure >= (nextDepartureByShift.get(a.shift.id) ?? first));
+        if (selected) nextDepartureByShift.set(selected.shift.id,atTerminus+returnMinutes);
+        arrivals.push([formatArrival(departure),formatArrival(departure+offsets[stopIndex]),
+            selected ? '№ ' + vehicle(selected.shift.vehicle).number : 'Нет машины по графику']);
+    }
+    const depot = assignments.map(({shift,start,end,leaveForDepot}) => [
+        '№ ' + vehicle(shift.vehicle).number,
+        driverLabel(driver(shift.driver)),
+        leaveForDepot >= start ? formatArrival(leaveForDepot) : 'Смена короче пути в депо',
+        formatArrival(end),
+        shift.ended ? formatArrival(minute(shift.ended.slice(0,16))) : '—'
+    ]);
+    list('arrivalRows',arrivals.length ? [timetableTable(['Отправление','Прибытие','Машина по графику'],arrivals)] : [],
+        'Поездка до конечной не укладывается в часы работы маршрута.');
+    list('depotRows',depot.length ? [timetableTable(['Машина','Водитель','Выезд в депо','Прибытие по плану','Прибытие по факту'],depot)] : [],
+        'На эту дату нет смен для маршрута.');
+}
+
 function shiftPart(shift, date) {
     const {start,end} = shiftBounds(shift);
     const dayStart = date + 'T00:00';
@@ -471,6 +561,11 @@ function render() {
     refreshFilterOptions();
     fill('absenceDriver',available(state.drivers),driverLabel,'Сначала добавьте водителя');
     showAllowance();
+    const timetableRoutes = available(state.routes).sort((a,b) => compareText(a.number,b.number));
+    const previousTimetableRoute = $('timetableRoute').value;
+    fill('timetableRoute',timetableRoutes,r => '№ '+r.number,'Сначала добавьте маршрут');
+    if (!$('timetableDate').value) $('timetableDate').value = today;
+    renderTimetable(previousTimetableRoute !== $('timetableRoute').value);
     renderRoutes();
     renderDrivers();
     renderAbsences();
@@ -542,7 +637,7 @@ for (const form of document.querySelectorAll('form[data-action]')) {
         }
         if (command.action === 'shift') command.repeat = data.has('repeat');
         if (!command.date) delete command.date;
-        for (const field of ['route','id','vehicle','driver','interval','defaultTravelMinutes'])
+        for (const field of ['route','id','vehicle','driver','interval','defaultTravelMinutes','depotMinutes'])
             if (field in command) command[field] = Number(command[field]);
         const button = form.querySelector('button');
         button.disabled = true;
@@ -556,6 +651,8 @@ for (const form of document.querySelectorAll('form[data-action]')) {
     };
 }
 
+$('timetableRoute').onchange = () => { if (state) renderTimetable(true); };
+for (const id of ['timetableDate','timetableStop']) $(id).onchange = () => { if (state) renderTimetable(); };
 $('kind').onchange = vehicleRouteOptions;
 $('shiftVehicle').onchange = driverOptions;
 $('workType').onchange = serviceMode;

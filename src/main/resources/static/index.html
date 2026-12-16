@@ -10,7 +10,7 @@
 <aside>
   <a class="brand" href="#overview">Автолиния<small>Городской транспорт · Минск</small></a>
   <nav aria-label="Разделы">
-    <a href="#overview">Обзор смены</a><a href="#routes">Маршруты</a>
+    <a href="#overview">Обзор смены</a><a href="#routes">Маршруты</a><a href="#timetable">Прибытие на остановки</a>
     <a href="#fleet">Транспорт</a><a href="#drivers">Водители</a>
     <a href="#shifts">График работы</a><a href="#absences">Отпуск и больничные</a><a href="#service">ТО и происшествия</a>
   </nav>
@@ -37,6 +37,7 @@
     <p class="hint">Если время конца раньше начала, маршрут работает до следующего дня.</p>
     <label>Интервал отправлений, минут<input required type="number" min="1" max="180" name="interval" value="15"></label>
     <label>Время между остановками по умолчанию, минут<input required type="number" min="1" max="180" name="defaultTravelMinutes" value="15"></label>
+    <label>От конечной до депо, минут<input required type="number" min="1" max="180" name="depotMinutes" value="10"></label>
     <button>Добавить маршрут</button>
   </form>
   <div class="card"><h2>Маршруты и остановки</h2>
@@ -46,6 +47,23 @@
       <label>Сортировка<select id="routeSort"><option value="number">По номеру</option><option value="interval">По интервалу отправлений</option></select></label>
     </div>
     <div id="routeList"></div>
+  </div>
+</section>
+<section id="timetable" hidden>
+  <div class="card">
+    <h2>Расписание по остановке</h2>
+    <div class="filters">
+      <label>Маршрут<select id="timetableRoute"></select></label>
+      <label>Дата начала движения<input type="date" id="timetableDate"></label>
+      <label>Остановка<select id="timetableStop"></select></label>
+    </div>
+    <p id="timetableRouteHint" class="hint"></p>
+    <div id="arrivalRows" class="timetable-scroll"></div>
+  </div>
+  <div class="card">
+    <h2>Выезды в депо перед пересменкой</h2>
+    <p class="hint">Время окончания смены — плановое прибытие в депо. После прибытия диспетчер закрывает смену и отмечает осмотр перед следующим выпуском.</p>
+    <div id="depotRows" class="timetable-scroll"></div>
   </div>
 </section>
 <section id="fleet" hidden class="split">

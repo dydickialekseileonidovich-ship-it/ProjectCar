@@ -31,3 +31,6 @@ button:hover{filter:brightness(.91)}button:disabled{opacity:.5;cursor:default}.s
 
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 12px;margin:0 0 12px}
 .filters label{min-width:0;margin:0}.filters input,.filters select{min-width:0}
+
+.timetable-scroll{overflow:auto;max-height:34rem}
+.timetable-scroll table{min-width:420px}
