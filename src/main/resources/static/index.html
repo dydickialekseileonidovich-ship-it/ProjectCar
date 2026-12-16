@@ -38,7 +38,14 @@
     <label>Время между остановками по умолчанию, минут<input required type="number" min="1" max="180" name="defaultTravelMinutes" value="15"></label>
     <button>Добавить маршрут</button>
   </form>
-  <div class="card"><h2>Маршруты и остановки</h2><div id="routeList"></div></div>
+  <div class="card"><h2>Маршруты и остановки</h2>
+    <div class="filters">
+      <label>Поиск<input type="search" id="routeSearch" placeholder="Номер или остановка"></label>
+      <label>Тип маршрута<select id="routeFilterKind"><option value="">Все типы</option><option value="BUS">Автобусный</option><option value="TROLLEY">Троллейбусный</option></select></label>
+      <label>Сортировка<select id="routeSort"><option value="number">По номеру</option><option value="interval">По интервалу отправлений</option></select></label>
+    </div>
+    <div id="routeList"></div>
+  </div>
 </section>
 <section id="fleet" hidden class="split">
   <form class="card" data-action="vehicle"><h2>Добавить транспорт</h2>
@@ -48,7 +55,18 @@
     <label>Ближайшее плановое ТО<input required type="date" name="date" id="firstService"></label>
     <button>Добавить транспорт</button>
   </form>
-  <div class="card"><h2>Парк</h2><div id="vehicleList"></div></div>
+  <div class="card"><h2>Парк</h2>
+    <div class="filters">
+      <label>Маршрут<select id="fleetFilterRoute"></select></label>
+      <label>Тип транспорта<select id="fleetFilterKind"></select></label>
+      <label>Состояние<select id="fleetFilterStatus">
+        <option value="">Все состояния</option><option>Готов к выпуску</option><option>На линии</option>
+        <option>Ожидает осмотра</option><option>Требует ТО</option><option>Снят с линии после ЧП</option>
+      </select></label>
+      <label>Сортировка<select id="fleetSort"><option value="number">По бортовому номеру</option><option value="service">По ближайшему ТО</option></select></label>
+    </div>
+    <div id="vehicleList"></div>
+  </div>
 </section>
 <section id="drivers" hidden class="split">
   <form class="card" data-action="driver"><h2>Добавить водителя</h2>
@@ -60,7 +78,15 @@
     </div></fieldset>
     <button>Добавить водителя</button>
   </form>
-  <div class="card"><h2>Водители</h2><div id="driverList"></div></div>
+  <div class="card"><h2>Водители</h2>
+    <div class="filters">
+      <label>Поиск<input type="search" id="driverSearch" placeholder="Фамилия или имя"></label>
+      <label>Категория прав<select id="driverFilterLicense">
+        <option value="">Все категории</option><option>D</option><option>DE</option><option>I</option>
+      </select></label>
+    </div>
+    <div id="driverList"></div>
+  </div>
 </section>
 <section id="shifts" hidden class="split">
   <form class="card" data-action="shift"><h2>Назначить смену</h2>
@@ -74,8 +100,21 @@
     <button>Назначить смену</button>
   </form>
   <div class="card"><h2>Неделя водителей</h2>
-    <label>Неделя по дате<input type="date" id="viewDate"></label><div id="week"></div>
-    <h2>Назначения</h2><div id="shiftList"></div>
+    <div class="filters">
+      <label>Неделя по дате<input type="date" id="viewDate"></label>
+      <label>Водитель<select id="weekDriver"></select></label>
+    </div>
+    <div id="week"></div>
+    <h2>Назначения</h2>
+    <div class="filters">
+      <label>Маршрут<select id="shiftFilterRoute"></select></label>
+      <label>Статус назначения<select id="shiftFilterStatus">
+        <option value="">Все статусы</option><option value="PLANNED">Запланирована</option>
+        <option value="ACTIVE">На линии</option><option value="DONE">Завершена</option>
+        <option value="INTERRUPTED">Прервана</option><option value="CANCELLED">Отменена</option>
+      </select></label>
+    </div>
+    <div id="shiftList"></div>
   </div>
 </section>
 <section id="absences" hidden class="split">
@@ -89,7 +128,13 @@
     <p id="absenceAllowance" class="hint"></p>
     <button id="submitAbsence">Оформить отпуск</button>
   </form>
-  <div class="card"><h2>Отпуска и больничные</h2><div id="absenceList"></div></div>
+  <div class="card"><h2>Отпуска и больничные</h2>
+    <div class="filters">
+      <label>Водитель<select id="absenceFilterDriver"></select></label>
+      <label>Вид отсутствия<select id="absenceFilterKind"><option value="">Все виды</option><option value="VACATION">Отпуск</option><option value="SICK">Больничный</option></select></label>
+    </div>
+    <div id="absenceList"></div>
+  </div>
 </section>
 <section id="service" hidden class="split">
   <form class="card" data-action="maintenance"><h2>Записать событие</h2>
@@ -103,7 +148,13 @@
     <p class="hint">При ЧП смена прерывается. Для выпуска заменяющей машины назначьте новую смену на этом маршруте. Пострадавшую машину можно выпустить после устранения причины и осмотра.</p>
     <button>Сохранить событие</button>
   </form>
-  <div class="card"><h2>Журнал работ и происшествий</h2><div id="events"></div></div>
+  <div class="card"><h2>Журнал работ и происшествий</h2>
+    <div class="filters">
+      <label>Машина<select id="eventFilterVehicle"></select></label>
+      <label>Событие<select id="eventFilterAction"></select></label>
+    </div>
+    <div id="events"></div>
+  </div>
 </section>
 </main>
 </body></html>

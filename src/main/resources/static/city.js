@@ -11,6 +11,7 @@ const kinds = {
 const labels = {PLANNED:'Запланирована', ACTIVE:'На линии', DONE:'Завершена', INTERRUPTED:'Прервана', CANCELLED:'Отменена',
     sickShift:'Смена прервана · больничный', incident:'ЧП на линии', recover:'Причина устранена', inspect:'Осмотр пройден', service:'ТО завершено'};
 const days = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const compareText = new Intl.Collator('ru',{numeric:true,sensitivity:'base'}).compare;
 let state;
 let today;
 
@@ -94,6 +95,18 @@ function fill(id, items, label, empty = 'Нет записей') {
     if (items.some(item => String(item.id) === previous)) select.value = previous;
 }
 
+function fillFilter(id, items, label, allLabel) {
+    fill(id,[{id:''},...items],item => item.id === '' ? allLabel : label(item));
+}
+
+function matching(filter, value) {
+    return !$(filter).value || $(filter).value === String(value);
+}
+
+function searchText(value) {
+    return value.trim().toLocaleLowerCase('ru').replaceAll('ё','е');
+}
+
 const time = value => value?.slice(0,5) || '';
 const dateText = value => value.split('-').reverse().join('.');
 const route = id => state.routes.find(r => r.id === id);
@@ -152,7 +165,11 @@ function routeTravel(route, open) {
 
 function renderRoutes() {
     const open = new Set([...$('routeList').querySelectorAll('details[open]')].map(node => Number(node.dataset.route)));
-    const routes = available(state.routes).map(r => {
+    const query = searchText($('routeSearch').value);
+    const entries = available(state.routes).filter(r => matching('routeFilterKind',r.trolley ? 'TROLLEY' : 'BUS') &&
+        [r.number,...r.stops].some(value => searchText(value).includes(query)));
+    entries.sort((a,b) => ($('routeSort').value === 'interval' ? a.interval - b.interval : 0) || compareText(a.number,b.number));
+    const routes = entries.map(r => {
         const item = el('article');
         item.append(row('Маршрут ' + r.number,[
             r.trolley ? 'Троллейбусный' : 'Автобусный',
@@ -162,15 +179,20 @@ function renderRoutes() {
         item.append(routeTravel(r,open.has(r.id)));
         return item;
     });
-    list('routeList',routes,'Добавьте маршрут с остановками.');
+    list('routeList',routes,available(state.routes).length ? 'Маршруты по этим условиям не найдены.' : 'Добавьте маршрут с остановками.');
 }
 
 function renderDrivers() {
-    list('driverList',available(state.drivers).map(d => row(d.name,[
+    const drivers = available(state.drivers);
+    const query = searchText($('driverSearch').value);
+    const entries = drivers.filter(d => searchText(d.name).includes(query) &&
+        (!$('driverFilterLicense').value || d.licenses.includes($('driverFilterLicense').value)));
+    entries.sort((a,b) => compareText(a.name,b.name));
+    list('driverList',entries.map(d => row(d.name,[
         'Права · ' + d.licenses.join(', '),
         state.shifts.some(s => s.driver === d.id && s.status === 'ACTIVE') ? 'На линии' :
             state.shifts.some(s => s.driver === d.id && s.date === today && s.status === 'PLANNED') ? 'Есть назначение сегодня' : 'Свободен от линии'
-    ],action('Удалить',{action:'archiveDriver',id:d.id},'remove','Убрать водителя из списка?'))),'Добавьте водителя.');
+    ],action('Удалить',{action:'archiveDriver',id:d.id},'remove','Убрать водителя из списка?'))),drivers.length ? 'Водители по этим условиям не найдены.' : 'Добавьте водителя.');
 }
 
 function shiftRow(s) {
@@ -233,10 +255,9 @@ function showAllowance() {
 }
 
 function renderAbsences() {
-    fill('absenceDriver',available(state.drivers),d => d.name,'Сначала добавьте водителя');
-    showAllowance();
     const status = {REQUESTED:'Старая заявка · отпуск не оформлен', APPROVED:'В графике', REJECTED:'Отклонён', CANCELLED:'Отменён'};
-    const rows = [...state.absences].reverse().map(a => {
+    const rows = state.absences.filter(a => matching('absenceFilterDriver',a.driver) && matching('absenceFilterKind',a.kind))
+        .sort((a,b) => b.from.localeCompare(a.from) || b.id - a.id).map(a => {
         const buttons = [];
         const details = [dateText(a.from)+' — '+dateText(a.until), status[a.status]];
         if (a.status === 'REQUESTED')
@@ -248,6 +269,7 @@ function renderAbsences() {
             showWeek.type = 'button';
             showWeek.onclick = () => {
                 $('viewDate').value = a.from;
+                $('weekDriver').value = String(a.driver);
                 renderWeek();
                 location.hash = 'shifts';
                 requestAnimationFrame(() => $('viewDate').scrollIntoView({block:'center'}));
@@ -256,7 +278,7 @@ function renderAbsences() {
         }
         return row(driver(a.driver).name + ' · ' + (a.kind === 'SICK' ? 'Больничный' : 'Отпуск'),details,...buttons);
     });
-    list('absenceList', rows, 'Отпусков и больничных пока нет.');
+    list('absenceList', rows, state.absences.length ? 'Отсутствия по этим условиям не найдены.' : 'Отпусков и больничных пока нет.');
 }
 
 function driverOptions() {
@@ -276,8 +298,12 @@ function renderWeek() {
     const date = $('viewDate').value || today;
     const monday = plusDays(date,-((new Date(date + 'T00:00:00Z').getUTCDay()+6)%7));
     const dates = days.map((_,i) => plusDays(monday,i));
-    const activeDrivers = available(state.drivers);
-    const weekShifts = state.shifts.filter(s => dates.includes(s.date)).sort((a,b) => (a.date+a.from).localeCompare(b.date+b.from));
+    const weekShifts = state.shifts.filter(s => dates.includes(s.date) && matching('weekDriver',s.driver))
+        .sort((a,b) => (a.date+a.from).localeCompare(b.date+b.from));
+    const activeDrivers = state.drivers.filter(d => matching('weekDriver',d.id) && (!d.archived ||
+        weekShifts.some(s => s.driver === d.id) || state.absences.some(a => a.driver === d.id && a.status === 'APPROVED' &&
+            a.from <= dates[6] && a.until >= dates[0])));
+    activeDrivers.sort((a,b) => compareText(a.name,b.name));
     const table = el('table');
     const heading = table.createTHead().insertRow();
     for (const [i,label] of ['Водитель',...days].entries()) heading.append(el('th',i ? label + ' ' + dates[i-1].slice(8) : label));
@@ -300,8 +326,45 @@ function renderWeek() {
             }
         }
     }
-    list('week',activeDrivers.length ? [table] : [],'График появится после добавления водителей.');
-    list('shiftList',weekShifts.map(shiftRow),'Назначений на эту неделю пока нет.');
+    list('week',activeDrivers.length ? [table] : [],state.drivers.length ? 'В этой неделе нет записей для выбранного водителя.' : 'График появится после добавления водителей.');
+    const assignments = weekShifts.filter(s => matching('shiftFilterRoute',vehicle(s.vehicle).route) &&
+        matching('shiftFilterStatus',s.status));
+    list('shiftList',assignments.map(shiftRow),weekShifts.length ? 'Назначения по этим условиям не найдены.' : 'Назначений на эту неделю пока нет.');
+}
+
+function renderFleet() {
+    const vehicles = available(state.vehicles);
+    const entries = vehicles.filter(v => matching('fleetFilterRoute',v.route) &&
+        matching('fleetFilterKind',v.kind) && matching('fleetFilterStatus',vehicleStatus(v)));
+    entries.sort((a,b) => ($('fleetSort').value === 'service' ? a.serviceDue.localeCompare(b.serviceDue) : 0)
+        || compareText(a.number,b.number));
+    const rows = entries.map(v => row(vehicleLabel(v),[vehicleStatus(v),'ТО · '+dateText(v.serviceDue)],
+        action('Удалить',{action:'archiveVehicle',id:v.id},'remove','Убрать транспорт из парка?')));
+    list('vehicleList',rows,vehicles.length ? 'Транспорт по этим условиям не найден.' : 'Добавьте транспорт.');
+}
+
+function renderEvents() {
+    const entries = state.events.filter(e => matching('eventFilterVehicle',e.vehicle) && matching('eventFilterAction',e.action));
+    entries.reverse();
+    entries.sort((a,b) => b.time.localeCompare(a.time));
+    const rows = entries.map(e => row(labels[e.action]+' · № '+vehicle(e.vehicle).number,
+        [dateText(e.time.slice(0,10))+' '+e.time.slice(11,16),e.note]));
+    list('events',rows,state.events.length ? 'События по этим условиям не найдены.' : 'Записей пока нет.');
+}
+
+function refreshFilterOptions() {
+    const drivers = [...state.drivers].sort((a,b) => compareText(a.name,b.name));
+    const driverName = d => d.name + (d.archived ? ' · архив' : '');
+    fillFilter('weekDriver',drivers,driverName,'Все водители');
+    fillFilter('absenceFilterDriver',drivers,driverName,'Все водители');
+    const routes = [...state.routes].sort((a,b) => compareText(a.number,b.number));
+    const routeName = r => '№ ' + r.number + (r.archived ? ' · архив' : '');
+    fillFilter('fleetFilterRoute',available(routes),routeName,'Все маршруты');
+    fillFilter('shiftFilterRoute',routes,routeName,'Все маршруты');
+    fillFilter('eventFilterVehicle',[...state.vehicles].sort((a,b) => compareText(a.number,b.number)),
+        v => vehicleLabel(v) + (v.archived ? ' · архив' : ''),'Все машины');
+    const eventTypes = ['incident','sickShift','recover','inspect','service'];
+    fillFilter('eventFilterAction',eventTypes.map(id => ({id})),item => labels[item.id],'Все события');
 }
 
 function render() {
@@ -314,14 +377,15 @@ function render() {
     fill('shiftVehicle',vehicles,vehicleLabel);
     fill('workVehicle',vehicles,vehicleLabel);
     driverOptions();
+    refreshFilterOptions();
+    fill('absenceDriver',available(state.drivers),d => d.name,'Сначала добавьте водителя');
+    showAllowance();
     renderRoutes();
     renderDrivers();
     renderAbsences();
     renderWeek();
-    list('vehicleList',vehicles.map(v => row(vehicleLabel(v),[vehicleStatus(v),'ТО · '+dateText(v.serviceDue)], 
-        action('Удалить',{action:'archiveVehicle',id:v.id},'remove','Убрать транспорт из парка?'))),'Добавьте транспорт.');
-    list('events',[...state.events].reverse().map(e => row(labels[e.action]+' · № '+vehicle(e.vehicle).number,
-        [dateText(e.time.slice(0,10))+' '+e.time.slice(11,16),e.note])),'Записей пока нет.');
+    renderFleet();
+    renderEvents();
     const active = state.shifts.filter(s => s.status === 'ACTIVE');
     const issues = vehicles.filter(v => !['На линии','Готов к выпуску'].includes(vehicleStatus(v)));
     $('metrics').replaceChildren(...[[active.length,'На линии'],[vehicles.length,'Транспорт в парке'],[issues.length,'Требуют внимания']]
@@ -404,7 +468,18 @@ for (const form of document.querySelectorAll('form[data-action]')) {
 $('kind').onchange = vehicleRouteOptions;
 $('shiftVehicle').onchange = driverOptions;
 $('workType').onchange = serviceMode;
-$('viewDate').onchange = renderWeek;
+fillFilter('fleetFilterKind',Object.keys(kinds).map(id => ({id})),item => kinds[item.id][0],'Все типы');
+const filterBindings = [
+    [renderRoutes,['routeSearch','routeFilterKind','routeSort']],
+    [renderFleet,['fleetFilterRoute','fleetFilterKind','fleetFilterStatus','fleetSort']],
+    [renderDrivers,['driverSearch','driverFilterLicense']],
+    [renderWeek,['viewDate','weekDriver','shiftFilterRoute','shiftFilterStatus']],
+    [renderAbsences,['absenceFilterDriver','absenceFilterKind']],
+    [renderEvents,['eventFilterVehicle','eventFilterAction']]
+];
+for (const [redraw, controls] of filterBindings) {
+    for (const id of controls) $(id).addEventListener('input',() => { if (state) redraw(); });
+}
 $('shiftDate').onchange = driverOptions;
 $('absenceDriver').onchange = showAllowance;
 $('absenceKind').onchange = showAllowance;
